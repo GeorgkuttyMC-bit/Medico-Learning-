@@ -445,7 +445,7 @@ export function InputSwitcher({
                           <p className="text-sm font-medium text-[#0F172A] truncate">
                             {item.file.name}
                           </p>
-                          <p className="text-xs text-[#64748B] font-mono tabular-nums">
+                          <p className="text-xs text-[#64748B] font-mono tabular-nums whitespace-nowrap">
                             {item.file.type === "application/pdf" ? "PDF" : "Image"} ·{" "}
                             {formatBytes(item.file.size)}
                           </p>

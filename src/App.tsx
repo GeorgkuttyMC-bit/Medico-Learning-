@@ -14,6 +14,7 @@ import {
   type StudyMaterial,
 } from "./types/study";
 import { stopGermanSpeech } from "./utils/speech";
+import { compressImageIfNeeded } from "./utils/imageCompress";
 
 const STORAGE_KEY = "lesewerk_recent_sessions_v1";
 const MAX_SAVED_SESSIONS = 12;
@@ -98,13 +99,45 @@ export default function App() {
       body: formData,
     });
 
-    const payload = (await response.json()) as StudyMaterial & { error?: string };
+    const rawBody = await response.text();
+    let payload: (StudyMaterial & { error?: string }) | null = null;
 
-    if (!response.ok) {
-      throw new Error(payload.error || "Analysis failed. Please try again.");
+    if (rawBody.trim()) {
+      try {
+        payload = JSON.parse(rawBody) as StudyMaterial & { error?: string };
+      } catch {
+        payload = null;
+      }
     }
 
-    if (!payload.sections || !Array.isArray(payload.sections)) {
+    if (!response.ok) {
+      if (payload?.error) {
+        throw new Error(payload.error);
+      }
+      if (response.status === 404) {
+        throw new Error(
+          "The /api/analyze server endpoint was not found (404). Make sure the latest deployment includes the /api folder and redeploy."
+        );
+      }
+      if (response.status === 413) {
+        throw new Error(
+          "The uploaded files exceed the server payload limit (413). Switch to 'Separate Sheets' mode or upload fewer files at once."
+        );
+      }
+      if (response.status === 504) {
+        throw new Error(
+          "The analysis request timed out (504). Try analyzing fewer pages at once or switch to 'Separate Sheets' mode."
+        );
+      }
+      const snippet = rawBody.replace(/\s+/g, " ").trim().slice(0, 140);
+      throw new Error(
+        snippet
+          ? `Server error (${response.status}): ${snippet}`
+          : `Analysis failed with status ${response.status}. Please try again.`
+      );
+    }
+
+    if (!payload || !payload.sections || !Array.isArray(payload.sections)) {
       throw new Error("The analyzer returned an unexpected format. Please try again.");
     }
 
@@ -143,19 +176,43 @@ export default function App() {
     if (files.length === 0) return;
 
     if (files.length === 1 || mode === "combined") {
-      const formData = new FormData();
-      files.forEach((file) => formData.append("files", file));
-
-      const sourceLabel =
+      stopGermanSpeech();
+      setActiveSpeechId(null);
+      setError(null);
+      setIsAnalyzing(true);
+      setAnalysisStatus(
         files.length === 1
-          ? files[0].name
-          : `${files.length} documents · ${files[0].name} + ${files.length - 1} more`;
-      const statusLabel =
-        files.length === 1
-          ? `Analyzing ${files[0].name}...`
-          : `Combining ${files.length} documents...`;
+          ? `Preparing ${files[0].name}...`
+          : `Preparing ${files.length} documents...`
+      );
 
-      await runAnalysis(formData, "file", sourceLabel, undefined, statusLabel);
+      try {
+        const preparedFiles = await Promise.all(files.map((file) => compressImageIfNeeded(file)));
+        const formData = new FormData();
+        preparedFiles.forEach((file) => formData.append("files", file));
+
+        const sourceLabel =
+          files.length === 1
+            ? files[0].name
+            : `${files.length} documents · ${files[0].name} + ${files.length - 1} more`;
+        setAnalysisStatus(
+          files.length === 1
+            ? `Analyzing ${files[0].name}...`
+            : `Combining ${files.length} documents...`
+        );
+
+        const payload = await postAnalyze(formData);
+        persistSession(payload, "file", sourceLabel);
+      } catch (err: unknown) {
+        setError(
+          err instanceof Error
+            ? err.message
+            : "Network error while contacting the analyzer. Please try again."
+        );
+      } finally {
+        setIsAnalyzing(false);
+        setAnalysisStatus(null);
+      }
       return;
     }
 
@@ -166,7 +223,7 @@ export default function App() {
     setIsAnalyzing(true);
 
     const createdSessions: SavedStudySession[] = [];
-    const failedNames: string[] = [];
+    const failedMessages: string[] = [];
 
     try {
       for (let i = 0; i < files.length; i++) {
@@ -174,14 +231,16 @@ export default function App() {
         setAnalysisStatus(`Analyzing ${i + 1} of ${files.length}...`);
 
         try {
+          const preparedFile = await compressImageIfNeeded(file);
           const formData = new FormData();
-          formData.append("files", file);
+          formData.append("files", preparedFile);
           const payload = await postAnalyze(formData);
           const session = createSessionRecord(payload, "file", file.name);
           createdSessions.push(session);
           setRecentSessions((prev) => [session, ...prev].slice(0, MAX_SAVED_SESSIONS));
-        } catch {
-          failedNames.push(file.name);
+        } catch (err: unknown) {
+          const reason = err instanceof Error ? err.message : "Failed";
+          failedMessages.push(`${file.name} (${reason})`);
         }
       }
 
@@ -190,11 +249,11 @@ export default function App() {
         window.scrollTo({ top: 0, behavior: "smooth" });
       }
 
-      if (failedNames.length > 0) {
+      if (failedMessages.length > 0) {
         setError(
           createdSessions.length > 0
-            ? `Saved ${createdSessions.length} study sheets, but could not analyze: ${failedNames.join(", ")}.`
-            : `Could not analyze the uploaded documents: ${failedNames.join(", ")}.`
+            ? `Saved ${createdSessions.length} study sheets, but some failed: ${failedMessages[0]}`
+            : failedMessages[0]
         );
       }
     } finally {
