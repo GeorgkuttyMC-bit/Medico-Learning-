@@ -1,10 +1,12 @@
 import { GoogleGenAI, Type, type Schema } from "@google/genai";
 
+// Free-tier Gemini model (gemini-4-hydrogen)
 export const MODEL_NAME = "gemini-4-hydrogen";
 export const MAX_FILE_BYTES = 15 * 1024 * 1024; // 15 MB per file
 export const MAX_FILES = 6;
 export const MAX_TOTAL_BYTES = 35 * 1024 * 1024; // 35 MB combined per request
 export const MAX_TEXT_CHARS = 20000;
+export const MAX_GOAL_CHARS = 300;
 
 export const ALLOWED_MIME_TYPES = new Set([
   "image/jpeg",
@@ -110,10 +112,17 @@ export const studyMaterialSchema: Schema = {
         required: ["questionDe", "questionEn", "answerDe", "answerEn"],
       },
     },
+  },
+  required: ["title", "cefrLevel", "summaryDe", "summaryEn", "sections", "qaList"],
+};
+
+export const assessmentSchema: Schema = {
+  type: Type.OBJECT,
+  properties: {
     quizList: {
       type: Type.ARRAY,
       description:
-        "4 to 6 multiple-choice quiz questions directly based on the source content, vocabulary, and grammar.",
+        "5 to 6 multiple-choice quiz questions directly based on the source content, vocabulary, and grammar.",
       items: {
         type: Type.OBJECT,
         properties: {
@@ -121,7 +130,7 @@ export const studyMaterialSchema: Schema = {
           questionEn: { type: Type.STRING },
           options: {
             type: Type.ARRAY,
-            description: "Exactly 4 answer choices in German with English meanings.",
+            description: "Exactly 4 concise answer choices in German with English translations.",
             items: {
               type: Type.OBJECT,
               properties: {
@@ -154,26 +163,178 @@ export const studyMaterialSchema: Schema = {
         ],
       },
     },
+    examPaper: {
+      type: Type.OBJECT,
+      description:
+        "A complete structured German-English mock examination paper based strictly on the study content.",
+      properties: {
+        examTitleDe: { type: Type.STRING },
+        examTitleEn: { type: Type.STRING },
+        instructionsDe: { type: Type.STRING },
+        instructionsEn: { type: Type.STRING },
+        durationMinutes: { type: Type.INTEGER },
+        totalMarks: { type: Type.INTEGER },
+        parts: {
+          type: Type.ARRAY,
+          description:
+            "3 exam sections: Part 1 Reading Comprehension (Leseverständnis), Part 2 Vocabulary & Grammar (Wortschatz & Grammatik), and Part 3 Written Response (Schriftlicher Ausdruck).",
+          items: {
+            type: Type.OBJECT,
+            properties: {
+              partTitleDe: { type: Type.STRING },
+              partTitleEn: { type: Type.STRING },
+              instructionsDe: { type: Type.STRING },
+              instructionsEn: { type: Type.STRING },
+              marks: { type: Type.INTEGER },
+              questions: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    promptDe: { type: Type.STRING },
+                    promptEn: { type: Type.STRING },
+                    marks: { type: Type.INTEGER },
+                    questionType: {
+                      type: Type.STRING,
+                      description:
+                        "One of: short_answer, fill_blank, true_false, written_response",
+                    },
+                    modelAnswerDe: { type: Type.STRING },
+                    modelAnswerEn: { type: Type.STRING },
+                  },
+                  required: [
+                    "promptDe",
+                    "promptEn",
+                    "marks",
+                    "questionType",
+                    "modelAnswerDe",
+                    "modelAnswerEn",
+                  ],
+                },
+              },
+            },
+            required: [
+              "partTitleDe",
+              "partTitleEn",
+              "instructionsDe",
+              "instructionsEn",
+              "marks",
+              "questions",
+            ],
+          },
+        },
+      },
+      required: [
+        "examTitleDe",
+        "examTitleEn",
+        "instructionsDe",
+        "instructionsEn",
+        "durationMinutes",
+        "totalMarks",
+        "parts",
+      ],
+    },
   },
-  required: ["title", "cefrLevel", "summaryDe", "summaryEn", "sections", "qaList", "quizList"],
+  required: ["quizList", "examPaper"],
 };
 
-const SYSTEM_INSTRUCTION = `You are a German-English educational linguist and study coach.
+export const presentationDeckSchema: Schema = {
+  type: Type.OBJECT,
+  properties: {
+    deckTitleDe: { type: Type.STRING },
+    deckTitleEn: { type: Type.STRING },
+    subtitleDe: { type: Type.STRING },
+    subtitleEn: { type: Type.STRING },
+    slides: {
+      type: Type.ARRAY,
+      description:
+        "7 to 12 concise, presentation-ready bilingual slides covering overview, core study topics, key vocabulary, comprehension Q&A, quiz review, and exam prep.",
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          slideNumber: { type: Type.INTEGER },
+          category: {
+            type: Type.STRING,
+            description: "One of: overview, study, vocabulary, qa, quiz, exam, summary",
+          },
+          titleDe: { type: Type.STRING },
+          titleEn: { type: Type.STRING },
+          bulletsDe: {
+            type: Type.ARRAY,
+            items: { type: Type.STRING },
+            description: "3 to 4 crisp German bullet points (max 18 words each).",
+          },
+          bulletsEn: {
+            type: Type.ARRAY,
+            items: { type: Type.STRING },
+            description: "Matching 3 to 4 concise English bullet points.",
+          },
+          takeawayDe: {
+            type: Type.STRING,
+            description: "One-line German key takeaway or grammar tip.",
+          },
+          takeawayEn: {
+            type: Type.STRING,
+            description: "Matching one-line English takeaway.",
+          },
+          speakerNotes: {
+            type: Type.STRING,
+            description: "Brief bilingual presenter notes (2-3 sentences).",
+          },
+        },
+        required: [
+          "slideNumber",
+          "category",
+          "titleDe",
+          "titleEn",
+          "bulletsDe",
+          "bulletsEn",
+          "takeawayDe",
+          "takeawayEn",
+          "speakerNotes",
+        ],
+      },
+    },
+  },
+  required: ["deckTitleDe", "deckTitleEn", "subtitleDe", "subtitleEn", "slides"],
+};
+
+const DECK_AGENT_INSTRUCTION = `You are a bilingual German-English Educational Presentation Design Agent.
+Given structured German-English study material (plus optional quiz and exam questions):
+1. Distill the material into 7 to 10 crisp, scannable widescreen presentation slides.
+2. EVERY slide MUST contain paired German AND English content (titleDe + titleEn, bulletsDe + bulletsEn, takeawayDe + takeawayEn).
+3. Keep bullets short and slide-friendly (3 to 4 concise points per language, under 18 words each) — never dump long paragraphs onto slides.
+4. Cover: (a) Lesson Overview, (b) Core Study Concepts (1 slide per major section), (c) Essential Vocabulary & Grammar, (d) Key Comprehension Q&A, (e) Practice Quiz / Exam Prep Highlights, and (f) Final Review Summary.
+5. Add practical bilingual speakerNotes for teachers or self-study revision.`;
+
+const STUDY_AGENT_INSTRUCTION = `You are a bilingual German-English Educational Study Agent.
 Given German educational material (one or more worksheet photos, PDF documents, web articles, or passages):
 1. Accurately extract and preserve the German content, organizing it into logical, digestible study sections (2 to 6 sections for a single document, or up to 10 sections when synthesizing multiple pages or documents in order).
 2. Detect the CEFR proficiency level (A1, A2, B1, B2, C1, or C2) accurately.
-3. For every section, provide:
+3. For EVERY section, provide a complete German block AND an English block:
    - germanText: faithful German passage/excerpt
    - germanExplanation: clear, pedagogical explanation in simpler German covering meaning, context, or notable grammar
    - englishTranslation: natural English translation of germanText
    - englishExplanation: clear English equivalent of germanExplanation
    - keyVocabulary: 2 to 4 important terms with article/gender or grammar note
 4. Create 3 to 6 comprehension Q&A pairs in both German and English so students can self-test understanding across the full material.
-5. Create 4 to 6 multiple-choice quiz questions (quizList) directly grounded in the content, vocabulary, and grammar of the material. Each quiz question must have exactly 4 distinct, concise options (textDe and textEn should be short phrases or brief sentences without revealing whether an option is right or wrong), a valid zero-based correctIndex (0–3), and a brief bilingual explanation (explanationDe, explanationEn). Vary the position of correctIndex across questions.
-If the source contains mixed languages or English instructions around German content, focus the German blocks on the German educational material and ensure both German and English fields are thoroughly completed.`;
+If the source contains mixed languages or English instructions around German content, focus the German blocks on the German educational material and ensure both German and English sections are thoroughly completed.`;
 
-const BASE_PROMPT =
-  "Analyze this German educational content. Break it into logical sections, explain each concept clearly in German, and provide the English translation and English explanation directly beneath each German block. Also extract key vocabulary, generate comprehension Q&A in both German and English, and create a multiple-choice bilingual quiz testing the content.";
+const ASSESSMENT_AGENT_INSTRUCTION = `You are a bilingual German-English Examination & Quiz Authoring Agent.
+Given extracted German-English study material and an optional student exam goal:
+1. Author 5 to 6 high-quality multiple-choice quiz questions (quizList) grounded strictly in the material's facts, vocabulary, and grammar.
+   - Every question, option, and explanation MUST have both a German version and an English version.
+   - Keep each option concise (a short phrase or brief sentence, never revealing hints or whether it is correct inside the option text).
+   - Vary correctIndex across 0, 1, 2, and 3.
+2. Author a complete, realistic, print-ready Bilingual Exam Question Paper (examPaper) calibrated to the material's CEFR level:
+   - Include 3 distinct parts, each with German AND English titles, instructions, mark totals, questions, and bilingual model answers (marking scheme):
+     * Part 1: Leseverständnis / Reading Comprehension (3–4 short-answer or true/false justification questions)
+     * Part 2: Wortschatz & Grammatik / Vocabulary & Grammar (3–4 fill-in-the-blank or sentence transformation items using exact terms/grammar from the material)
+     * Part 3: Schriftlicher Ausdruck / Written Response (1–2 structured short paragraph / essay prompts tied to the topic, with sample high-scoring model responses in German and English)
+   - Ensure the sum of question marks inside each part equals part.marks, and the sum of part.marks equals examPaper.totalMarks.`;
+
+const BASE_STUDY_PROMPT =
+  "Analyze this German educational content. Break it into logical sections, explain each concept clearly in German, and provide the English translation and English explanation directly beneath each German block. Also extract key vocabulary and generate bilingual comprehension Q&A in both German and English.";
 
 function getAiClient(): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY;
@@ -321,7 +482,7 @@ export function formatApiError(error: unknown): { status: number; message: strin
     return {
       status: 429,
       message:
-        "API rate limit or quota reached. Please wait a moment and try again, or check your API key billing tier.",
+        "API rate limit or quota reached. Please wait a moment and try again, or check your API key tier.",
     };
   }
 
@@ -338,14 +499,21 @@ export function formatApiError(error: unknown): { status: number; message: strin
   };
 }
 
+function sanitizeGoal(goal?: string): string {
+  if (!goal || typeof goal !== "string") return "";
+  return goal.replace(/[\r\n]+/g, " ").trim().slice(0, MAX_GOAL_CHARS);
+}
+
 export async function analyzeEducationalInput(params: {
   files?: NormalizedUploadedFile[];
   url?: string;
   text?: string;
+  goal?: string;
 }): Promise<Record<string, unknown>> {
   const files = params.files ?? [];
   const rawUrl = params.url?.trim() ?? "";
   const rawText = params.text?.trim() ?? "";
+  const safeGoal = sanitizeGoal(params.goal);
 
   if (files.length === 0 && !rawUrl && !rawText) {
     throw new RequestValidationError(
@@ -354,6 +522,7 @@ export async function analyzeEducationalInput(params: {
   }
 
   const ai = getAiClient();
+  const goalAddendum = safeGoal ? `\n\nStudent Study / Exam Focus: ${safeGoal}` : "";
 
   if (files.length > 0) {
     if (files.length > MAX_FILES) {
@@ -384,9 +553,9 @@ export async function analyzeEducationalInput(params: {
     const parts: Array<{ text: string } | { inlineData: { data: string; mimeType: string } }> = [
       {
         text:
-          files.length > 1
-            ? `${BASE_PROMPT}\n\nYou are receiving ${files.length} German educational documents/pages in sequence. Read all ${files.length} documents in order and synthesize them into one cohesive bilingual study sheet covering all documents.`
-            : BASE_PROMPT,
+          (files.length > 1
+            ? `${BASE_STUDY_PROMPT}\n\nYou are receiving ${files.length} German educational documents/pages in sequence. Read all ${files.length} documents in order and synthesize them into one cohesive bilingual study sheet covering all documents.`
+            : BASE_STUDY_PROMPT) + goalAddendum,
       },
     ];
 
@@ -408,7 +577,7 @@ export async function analyzeEducationalInput(params: {
         model: MODEL_NAME,
         contents: { parts },
         config: {
-          systemInstruction: SYSTEM_INSTRUCTION,
+          systemInstruction: STUDY_AGENT_INSTRUCTION,
           responseMimeType: "application/json",
           responseSchema: studyMaterialSchema,
         },
@@ -425,9 +594,9 @@ export async function analyzeEducationalInput(params: {
       const response = await withRetry(() =>
         ai.models.generateContent({
           model: MODEL_NAME,
-          contents: `${BASE_PROMPT}\n\nAnalyze the German educational content at this URL: ${safeUrl}`,
+          contents: `${BASE_STUDY_PROMPT}${goalAddendum}\n\nAnalyze the German educational content at this URL: ${safeUrl}`,
           config: {
-            systemInstruction: SYSTEM_INSTRUCTION,
+            systemInstruction: STUDY_AGENT_INSTRUCTION,
             responseMimeType: "application/json",
             responseSchema: studyMaterialSchema,
             tools: [{ urlContext: {} }],
@@ -462,9 +631,9 @@ export async function analyzeEducationalInput(params: {
       const structured = await withRetry(() =>
         ai.models.generateContent({
           model: MODEL_NAME,
-          contents: `${BASE_PROMPT}\n\nSource URL: ${safeUrl}\n\nExtracted Content:\n${extractedText}`,
+          contents: `${BASE_STUDY_PROMPT}${goalAddendum}\n\nSource URL: ${safeUrl}\n\nExtracted Content:\n${extractedText}`,
           config: {
-            systemInstruction: SYSTEM_INSTRUCTION,
+            systemInstruction: STUDY_AGENT_INSTRUCTION,
             responseMimeType: "application/json",
             responseSchema: studyMaterialSchema,
           },
@@ -484,11 +653,158 @@ export async function analyzeEducationalInput(params: {
   const response = await withRetry(() =>
     ai.models.generateContent({
       model: MODEL_NAME,
-      contents: `${BASE_PROMPT}\n\nGerman Passage:\n${rawText}`,
+      contents: `${BASE_STUDY_PROMPT}${goalAddendum}\n\nGerman Passage:\n${rawText}`,
       config: {
-        systemInstruction: SYSTEM_INSTRUCTION,
+        systemInstruction: STUDY_AGENT_INSTRUCTION,
         responseMimeType: "application/json",
         responseSchema: studyMaterialSchema,
+      },
+    })
+  );
+
+  return parseJsonResponse(response.text);
+}
+
+export async function generateBilingualAssessments(params: {
+  title: string;
+  cefrLevel: string;
+  sections: Array<{
+    germanText: string;
+    englishTranslation: string;
+    germanExplanation?: string;
+    keyVocabulary?: Array<{ termDe: string; termEn: string; note?: string }>;
+  }>;
+  goal?: string;
+  variationSeed?: string;
+}): Promise<Record<string, unknown>> {
+  if (!params.title || !Array.isArray(params.sections) || params.sections.length === 0) {
+    throw new RequestValidationError(
+      "Study material sections are required to generate quizzes and exam question papers."
+    );
+  }
+
+  const ai = getAiClient();
+  const safeGoal = sanitizeGoal(params.goal);
+
+  const condensedContext = params.sections
+    .slice(0, 12)
+    .map((sec, idx) => {
+      const vocab = (sec.keyVocabulary ?? [])
+        .map((v) => `${v.termDe} (${v.termEn})`)
+        .join(", ");
+      return [
+        `Section ${idx + 1}:`,
+        `DE: ${sec.germanText.slice(0, 1500)}`,
+        `EN: ${sec.englishTranslation.slice(0, 1500)}`,
+        sec.germanExplanation ? `Explanation DE: ${sec.germanExplanation.slice(0, 800)}` : "",
+        vocab ? `Vocabulary: ${vocab}` : "",
+      ]
+        .filter(Boolean)
+        .join("\n");
+    })
+    .join("\n\n");
+
+  const prompt = [
+    `Create both a bilingual multiple-choice Quiz (quizList) and a structured Bilingual Exam Question Paper (examPaper) based strictly on the study material below.`,
+    `Title: ${params.title.slice(0, 200)}`,
+    `Detected CEFR Level: ${params.cefrLevel.slice(0, 10)}`,
+    safeGoal ? `Student Exam / Study Focus: ${safeGoal}` : "",
+    params.variationSeed
+      ? `Generate a fresh, distinct set of questions different from prior attempts (request variation: ${params.variationSeed.slice(0, 40)}).`
+      : "",
+    "",
+    "Extracted Study Content:",
+    condensedContext,
+  ]
+    .filter(Boolean)
+    .join("\n");
+
+  const response = await withRetry(() =>
+    ai.models.generateContent({
+      model: MODEL_NAME,
+      contents: prompt,
+      config: {
+        systemInstruction: ASSESSMENT_AGENT_INSTRUCTION,
+        responseMimeType: "application/json",
+        responseSchema: assessmentSchema,
+      },
+    })
+  );
+
+  return parseJsonResponse(response.text);
+}
+
+export async function generateBilingualPresentationDeck(params: {
+  title: string;
+  cefrLevel: string;
+  summaryDe?: string;
+  summaryEn?: string;
+  sections: Array<{
+    germanText: string;
+    englishTranslation: string;
+    germanExplanation?: string;
+    keyVocabulary?: Array<{ termDe: string; termEn: string; note?: string }>;
+  }>;
+  qaCount?: number;
+  quizCount?: number;
+  examTitleDe?: string;
+  examTotalMarks?: number;
+  goal?: string;
+}): Promise<Record<string, unknown>> {
+  if (!params.title || !Array.isArray(params.sections) || params.sections.length === 0) {
+    throw new RequestValidationError(
+      "Study material sections are required to author a bilingual presentation deck."
+    );
+  }
+
+  const ai = getAiClient();
+  const safeGoal = sanitizeGoal(params.goal);
+
+  const condensedSections = params.sections
+    .slice(0, 10)
+    .map((sec, idx) => {
+      const vocab = (sec.keyVocabulary ?? [])
+        .map((v) => `${v.termDe} = ${v.termEn}`)
+        .join("; ");
+      return [
+        `Section ${idx + 1}:`,
+        `DE: ${sec.germanText.slice(0, 900)}`,
+        `EN: ${sec.englishTranslation.slice(0, 900)}`,
+        sec.germanExplanation ? `Note DE: ${sec.germanExplanation.slice(0, 500)}` : "",
+        vocab ? `Vocab: ${vocab}` : "",
+      ]
+        .filter(Boolean)
+        .join("\n");
+    })
+    .join("\n\n");
+
+  const prompt = [
+    "Design a clean bilingual German-English presentation slide deck based strictly on the educational content below.",
+    `Title: ${params.title.slice(0, 200)}`,
+    `CEFR Level: ${params.cefrLevel.slice(0, 10)}`,
+    params.summaryDe ? `Summary DE: ${params.summaryDe.slice(0, 400)}` : "",
+    params.summaryEn ? `Summary EN: ${params.summaryEn.slice(0, 400)}` : "",
+    safeGoal ? `Exam / Study Focus: ${safeGoal}` : "",
+    params.qaCount ? `Includes ${params.qaCount} comprehension Q&A items.` : "",
+    params.quizCount ? `Includes ${params.quizCount} multiple-choice quiz questions.` : "",
+    params.examTitleDe
+      ? `Includes Exam Paper: ${params.examTitleDe.slice(0, 160)} (${params.examTotalMarks ?? 30} marks).`
+      : "",
+    "",
+    "Study Material:",
+    condensedSections,
+  ]
+    .filter(Boolean)
+    .join("\n");
+
+  const response = await withRetry(() =>
+    ai.models.generateContent({
+      model: MODEL_NAME,
+      contents: prompt,
+      config: {
+        systemInstruction: DECK_AGENT_INSTRUCTION,
+        responseMimeType: "application/json",
+        responseSchema: presentationDeckSchema,
       },
     })
   );

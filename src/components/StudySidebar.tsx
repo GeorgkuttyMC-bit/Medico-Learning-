@@ -14,6 +14,7 @@ interface StudySidebarProps {
   onChangeSpeechRate: (rate: number) => void;
   onSelectSession: (session: SavedStudySession) => void;
   onDeleteSession: (id: string) => void;
+  onJumpToSection?: (anchorId: string) => void;
 }
 
 const EDITORIAL_DESK_IMAGE = "/src/assets/images/editorial_german_desk_1797047241087.jpg";
@@ -41,8 +42,17 @@ export function StudySidebar({
   onChangeSpeechRate,
   onSelectSession,
   onDeleteSession,
+  onJumpToSection,
 }: StudySidebarProps) {
   const [imageFailed, setImageFailed] = useState(false);
+
+  const handleOutlineClick = (anchorId: string) => {
+    if (onJumpToSection) {
+      onJumpToSection(anchorId);
+    } else {
+      document.getElementById(anchorId)?.scrollIntoView({ behavior: "smooth" });
+    }
+  };
 
   return (
     <aside className="space-y-6 lg:sticky lg:top-24 self-start no-print">
@@ -143,41 +153,58 @@ export function StudySidebar({
             <ol className="space-y-1.5 text-sm">
               {activeMaterial.sections.map((sec, idx) => (
                 <li key={`outline-${idx}`}>
-                  <a
-                    href={`#study-section-${idx + 1}`}
-                    className="flex items-baseline gap-2.5 py-1 text-[#334155] hover:text-[#1D4ED8] transition-colors"
+                  <button
+                    type="button"
+                    onClick={() => handleOutlineClick(`study-section-${idx + 1}`)}
+                    className="w-full text-left flex items-baseline gap-2.5 py-1 text-[#334155] hover:text-[#1D4ED8] transition-colors cursor-pointer"
                   >
                     <span className="font-mono text-xs tabular-nums text-[#94A3B8] shrink-0">
                       {String(idx + 1).padStart(2, "0")}
                     </span>
                     <span className="truncate">{sec.germanText}</span>
-                  </a>
+                  </button>
                 </li>
               ))}
               {activeMaterial.qaList.length > 0 && (
                 <li className="pt-2 mt-2 border-t border-[#F1F5F9]">
-                  <a
-                    href="#practice-qa"
-                    className="flex items-baseline gap-2.5 py-1 font-medium text-[#1D4ED8] hover:text-[#1E40AF] transition-colors"
+                  <button
+                    type="button"
+                    onClick={() => handleOutlineClick("practice-qa")}
+                    className="w-full text-left flex items-baseline gap-2.5 py-1 font-medium text-[#1D4ED8] hover:text-[#1E40AF] transition-colors cursor-pointer"
                   >
                     <span className="font-mono text-xs tabular-nums shrink-0">QA</span>
                     <span>
                       Comprehension Questions ({activeMaterial.qaList.length})
                     </span>
-                  </a>
+                  </button>
                 </li>
               )}
               {activeMaterial.quizList && activeMaterial.quizList.length > 0 && (
                 <li>
-                  <a
-                    href="#content-quiz"
-                    className="flex items-baseline gap-2.5 py-1 font-medium text-[#1D4ED8] hover:text-[#1E40AF] transition-colors"
+                  <button
+                    type="button"
+                    onClick={() => handleOutlineClick("content-quiz")}
+                    className="w-full text-left flex items-baseline gap-2.5 py-1 font-medium text-[#1D4ED8] hover:text-[#1E40AF] transition-colors cursor-pointer"
                   >
                     <span className="font-mono text-xs tabular-nums shrink-0">QZ</span>
                     <span>
                       Content Quiz ({activeMaterial.quizList.length})
                     </span>
-                  </a>
+                  </button>
+                </li>
+              )}
+              {activeMaterial.examPaper && activeMaterial.examPaper.parts.length > 0 && (
+                <li>
+                  <button
+                    type="button"
+                    onClick={() => handleOutlineClick("exam-paper")}
+                    className="w-full text-left flex items-baseline gap-2.5 py-1 font-medium text-[#1D4ED8] hover:text-[#1E40AF] transition-colors cursor-pointer"
+                  >
+                    <span className="font-mono text-xs tabular-nums shrink-0">EX</span>
+                    <span>
+                      Exam Paper ({activeMaterial.examPaper.totalMarks} pts)
+                    </span>
+                  </button>
                 </li>
               )}
             </ol>
@@ -198,22 +225,22 @@ export function StudySidebar({
               <div className="w-full h-full flex flex-col items-center justify-center p-6 text-center bg-gradient-to-br from-[#F1F5F9] to-[#E2E8F0]">
                 <BookOpen className="w-8 h-8 text-[#475569] mb-2" aria-hidden="true" />
                 <p className="font-editorial text-base font-medium text-[#0F172A]">
-                  Lesewerk Study Desk
+                  Lesewerk Study Agent
                 </p>
               </div>
             )}
           </div>
 
           <div className="p-6 space-y-4">
-            <h2 className="text-base font-semibold text-[#0F172A]">How Lesewerk Works</h2>
+            <h2 className="text-base font-semibold text-[#0F172A]">How the Study Agent Works</h2>
             <ol className="space-y-3 text-sm text-[#475569] leading-relaxed">
               <li className="flex gap-3">
                 <span className="font-mono text-xs font-medium text-[#1D4ED8] pt-0.5 tabular-nums">
                   01
                 </span>
                 <span>
-                  Upload a German worksheet photo or PDF, paste an article link, or paste German
-                  study text.
+                  Upload German worksheet photos or PDFs, paste a link, or paste German text and
+                  set an optional exam goal.
                 </span>
               </li>
               <li className="flex gap-3">
@@ -221,8 +248,8 @@ export function StudySidebar({
                   02
                 </span>
                 <span>
-                  Read vertically stacked German and English cards with clear German explanations
-                  and audio pronunciation.
+                  The agent builds stacked German &amp; English study materials with grammar
+                  explanations, vocabulary, and comprehension Q&amp;A.
                 </span>
               </li>
               <li className="flex gap-3">
@@ -230,8 +257,8 @@ export function StudySidebar({
                   03
                 </span>
                 <span>
-                  Switch to German Immersion mode and test comprehension with bilingual Q&amp;A
-                  accordions.
+                  Automatically generates interactive bilingual quizzes and a full German + English
+                  exam question paper with marking scheme.
                 </span>
               </li>
             </ol>

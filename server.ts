@@ -9,6 +9,8 @@ import {
   MAX_FILES,
   analyzeEducationalInput,
   formatApiError,
+  generateBilingualAssessments,
+  generateBilingualPresentationDeck,
   type NormalizedUploadedFile,
 } from "./server/analyzeCore.ts";
 
@@ -48,6 +50,12 @@ async function createApp() {
   app.post(
     "/api/analyze",
     (req: Request, res: Response, next: NextFunction) => {
+      // Skip multer when the client calls the JSON assessment-generation step
+      if (req.is("application/json")) {
+        next();
+        return;
+      }
+
       upload.fields([
         { name: "files", maxCount: MAX_FILES },
         { name: "file", maxCount: 1 },
@@ -73,6 +81,38 @@ async function createApp() {
     },
     async (req: Request, res: Response) => {
       try {
+        if (req.is("application/json") && req.body?.action === "generate_assessments") {
+          const data = await generateBilingualAssessments({
+            title: typeof req.body.title === "string" ? req.body.title : "",
+            cefrLevel: typeof req.body.cefrLevel === "string" ? req.body.cefrLevel : "B1",
+            sections: Array.isArray(req.body.sections) ? req.body.sections : [],
+            goal: typeof req.body.goal === "string" ? req.body.goal : undefined,
+            variationSeed:
+              typeof req.body.variationSeed === "string" ? req.body.variationSeed : undefined,
+          });
+          res.json(data);
+          return;
+        }
+
+        if (req.is("application/json") && req.body?.action === "generate_deck") {
+          const data = await generateBilingualPresentationDeck({
+            title: typeof req.body.title === "string" ? req.body.title : "",
+            cefrLevel: typeof req.body.cefrLevel === "string" ? req.body.cefrLevel : "B1",
+            summaryDe: typeof req.body.summaryDe === "string" ? req.body.summaryDe : undefined,
+            summaryEn: typeof req.body.summaryEn === "string" ? req.body.summaryEn : undefined,
+            sections: Array.isArray(req.body.sections) ? req.body.sections : [],
+            qaCount: typeof req.body.qaCount === "number" ? req.body.qaCount : undefined,
+            quizCount: typeof req.body.quizCount === "number" ? req.body.quizCount : undefined,
+            examTitleDe:
+              typeof req.body.examTitleDe === "string" ? req.body.examTitleDe : undefined,
+            examTotalMarks:
+              typeof req.body.examTotalMarks === "number" ? req.body.examTotalMarks : undefined,
+            goal: typeof req.body.goal === "string" ? req.body.goal : undefined,
+          });
+          res.json(data);
+          return;
+        }
+
         const fileMap = req.files as Record<string, Express.Multer.File[]> | undefined;
         const uploadedFiles: Express.Multer.File[] = [
           ...(fileMap?.files ?? []),
@@ -88,11 +128,13 @@ async function createApp() {
 
         const url = typeof req.body?.url === "string" ? req.body.url : undefined;
         const text = typeof req.body?.text === "string" ? req.body.text : undefined;
+        const goal = typeof req.body?.goal === "string" ? req.body.goal : undefined;
 
         const data = await analyzeEducationalInput({
           files: normalizedFiles,
           url,
           text,
+          goal,
         });
 
         res.json(data);

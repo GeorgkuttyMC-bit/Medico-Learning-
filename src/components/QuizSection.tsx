@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Check, RotateCcw, Square, Volume2, X } from "lucide-react";
+import { Check, Loader2, RefreshCw, RotateCcw, Square, Volume2, X } from "lucide-react";
 import type { StudyQuizQuestion } from "../types/study";
 import { isSpeechSupported, speakGerman, stopGermanSpeech } from "../utils/speech";
 
@@ -9,6 +9,8 @@ interface QuizSectionProps {
   speechRate: number;
   activeSpeechId: string | null;
   onSpeechStateChange: (id: string | null) => void;
+  onRegenerateAssessments?: () => void;
+  isRegenerating?: boolean;
 }
 
 const OPTION_LETTERS = ["A", "B", "C", "D"];
@@ -19,6 +21,8 @@ export function QuizSection({
   speechRate,
   activeSpeechId,
   onSpeechStateChange,
+  onRegenerateAssessments,
+  isRegenerating = false,
 }: QuizSectionProps) {
   const [selectedAnswers, setSelectedAnswers] = useState<Record<number, number>>({});
   const speechAvailable = isSpeechSupported();
@@ -75,7 +79,7 @@ export function QuizSection({
           </p>
         </div>
 
-        <div className="flex items-center gap-4 text-xs shrink-0 no-print">
+        <div className="flex flex-wrap items-center gap-3 text-xs shrink-0 no-print">
           <span className="text-[#475569] font-mono tabular-nums">
             Score {correctCount} / {quizList.length}
             {answeredCount > 0 && ` · Answered ${answeredCount}/${quizList.length}`}
@@ -95,6 +99,27 @@ export function QuizSection({
                 Retake Quiz
               </button>
             </>
+          )}
+
+          {onRegenerateAssessments && (
+            <button
+              type="button"
+              disabled={isRegenerating}
+              onClick={onRegenerateAssessments}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#1D4ED8] hover:text-[#1E40AF] bg-white border border-[#BFDBFE] hover:bg-[#EFF6FF] disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-not-allowed"
+            >
+              {isRegenerating ? (
+                <>
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                  Generating...
+                </>
+              ) : (
+                <>
+                  <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+                  New Quiz
+                </>
+              )}
+            </button>
           )}
         </div>
       </div>

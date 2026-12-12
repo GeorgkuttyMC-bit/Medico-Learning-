@@ -1,11 +1,18 @@
 interface HeaderProps {
   hasStudySheet: boolean;
   hasQuiz: boolean;
-  onNavigate: (section: "analyzer" | "cards" | "qa" | "quiz" | "recent") => void;
+  hasExamPaper: boolean;
+  onNavigate: (section: "analyzer" | "cards" | "quiz" | "exam" | "recent") => void;
   onNewAnalysis: () => void;
 }
 
-export function Header({ hasStudySheet, hasQuiz, onNavigate, onNewAnalysis }: HeaderProps) {
+export function Header({
+  hasStudySheet,
+  hasQuiz,
+  hasExamPaper,
+  onNavigate,
+  onNewAnalysis,
+}: HeaderProps) {
   return (
     <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-sm border-b border-[#E4E7EC] no-print">
       <div className="max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-8">
@@ -44,18 +51,6 @@ export function Header({ hasStudySheet, hasQuiz, onNavigate, onNewAnalysis }: He
           </button>
           <button
             type="button"
-            onClick={() => onNavigate("qa")}
-            disabled={!hasStudySheet}
-            className={`transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#1D4ED8] ${
-              hasStudySheet
-                ? "hover:text-[#0F172A] hover:underline underline-offset-4 cursor-pointer"
-                : "text-[#94A3B8] cursor-not-allowed"
-            }`}
-          >
-            Practice Q&amp;A
-          </button>
-          <button
-            type="button"
             onClick={() => onNavigate("quiz")}
             disabled={!hasQuiz}
             className={`transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#1D4ED8] ${
@@ -65,6 +60,18 @@ export function Header({ hasStudySheet, hasQuiz, onNavigate, onNewAnalysis }: He
             }`}
           >
             Quiz
+          </button>
+          <button
+            type="button"
+            onClick={() => onNavigate("exam")}
+            disabled={!hasExamPaper}
+            className={`transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#1D4ED8] ${
+              hasExamPaper
+                ? "hover:text-[#0F172A] hover:underline underline-offset-4 cursor-pointer"
+                : "text-[#94A3B8] cursor-not-allowed"
+            }`}
+          >
+            Exam Paper
           </button>
           <button
             type="button"

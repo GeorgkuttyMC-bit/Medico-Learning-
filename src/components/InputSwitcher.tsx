@@ -4,6 +4,7 @@ import {
   ArrowDown,
   ArrowRight,
   ArrowUp,
+  Check,
   FileText,
   FileUp,
   Link2,
@@ -13,7 +14,7 @@ import {
   X,
 } from "lucide-react";
 import { SAMPLE_PASSAGES, SAMPLE_URLS, type SamplePassage } from "../data/samples";
-import type { InputSourceType } from "../types/study";
+import type { AgentDeliverables, InputSourceType } from "../types/study";
 
 export type MultiFileMode = "combined" | "separate";
 
@@ -28,9 +29,9 @@ interface InputSwitcherProps {
   analysisStatus?: string | null;
   error: string | null;
   onClearError: () => void;
-  onAnalyzeFiles: (files: File[], mode: MultiFileMode) => void;
-  onAnalyzeUrl: (url: string) => void;
-  onAnalyzeText: (text: string, label?: string) => void;
+  onAnalyzeFiles: (files: File[], mode: MultiFileMode, deliverables: AgentDeliverables) => void;
+  onAnalyzeUrl: (url: string, deliverables: AgentDeliverables) => void;
+  onAnalyzeText: (text: string, deliverables: AgentDeliverables, label?: string) => void;
   compact?: boolean;
 }
 
@@ -74,6 +75,19 @@ export function InputSwitcher({
   const [urlInput, setUrlInput] = useState("");
   const [textInput, setTextInput] = useState("");
   const [textLabel, setTextLabel] = useState<string | undefined>(undefined);
+
+  const [includeQuizzes, setIncludeQuizzes] = useState(true);
+  const [includeExamPaper, setIncludeExamPaper] = useState(true);
+  const [includePresentationDeck, setIncludePresentationDeck] = useState(true);
+  const [studyGoal, setStudyGoal] = useState("");
+
+  const currentDeliverables = (): AgentDeliverables => ({
+    studyMaterials: true,
+    quizzes: includeQuizzes,
+    examPaper: includeExamPaper,
+    presentationDeck: includePresentationDeck,
+    goal: studyGoal.trim(),
+  });
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const queuedFilesRef = useRef<QueuedFile[]>([]);
@@ -206,7 +220,8 @@ export function InputSwitcher({
       }
       onAnalyzeFiles(
         queuedFiles.map((q) => q.file),
-        queuedFiles.length > 1 ? multiFileMode : "combined"
+        queuedFiles.length > 1 ? multiFileMode : "combined",
+        currentDeliverables()
       );
     } else if (activeTab === "url") {
       const trimmed = urlInput.trim();
@@ -224,14 +239,14 @@ export function InputSwitcher({
         setLocalError("Please enter a valid web address including https://.");
         return;
       }
-      onAnalyzeUrl(trimmed);
+      onAnalyzeUrl(trimmed, currentDeliverables());
     } else {
       const trimmed = textInput.trim();
       if (!trimmed) {
         setLocalError("Paste a German passage or choose one of the sample texts below.");
         return;
       }
-      onAnalyzeText(trimmed, textLabel);
+      onAnalyzeText(trimmed, currentDeliverables(), textLabel);
     }
   };
 
@@ -241,7 +256,7 @@ export function InputSwitcher({
     setActiveTab("text");
     setTextInput(sample.text);
     setTextLabel(`${sample.level} · ${sample.title}`);
-    onAnalyzeText(sample.text, `${sample.level} · ${sample.title}`);
+    onAnalyzeText(sample.text, currentDeliverables(), `${sample.level} · ${sample.title}`);
   };
 
   return (
@@ -604,6 +619,148 @@ export function InputSwitcher({
           </div>
         )}
 
+        {/* Agent Deliverables & Study Focus */}
+        <div className="pt-5 border-t border-[#E4E7EC] space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              <span className="block text-xs font-semibold text-[#0F172A]">
+                Agent Output Plan (German + English)
+              </span>
+              <span className="block text-xs text-[#64748B]">
+                Every generated section includes paired Deutsch and English blocks.
+              </span>
+            </div>
+            <span className="text-xs font-mono text-[#64748B] whitespace-nowrap">
+              Free Gemini Model
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <div className="flex items-center gap-2.5 px-3.5 py-2.5 rounded-lg border border-[#BFDBFE] bg-[#EFF6FF]/60 text-left">
+              <span className="w-4 h-4 rounded flex items-center justify-center bg-[#1D4ED8] text-white shrink-0">
+                <Check className="w-3 h-3" aria-hidden="true" />
+              </span>
+              <div className="min-w-0">
+                <span className="block text-xs font-semibold text-[#0F172A] truncate">
+                  Study Materials &amp; Q&amp;A
+                </span>
+                <span className="block text-[11px] text-[#475569] truncate">
+                  DE + EN cards, grammar &amp; vocab
+                </span>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              disabled={isAnalyzing}
+              aria-pressed={includeQuizzes}
+              onClick={() => setIncludeQuizzes((prev) => !prev)}
+              className={`flex items-center gap-2.5 px-3.5 py-2.5 rounded-lg border text-left transition-colors cursor-pointer disabled:opacity-50 ${
+                includeQuizzes
+                  ? "border-[#BFDBFE] bg-[#EFF6FF]/60"
+                  : "border-[#E4E7EC] bg-[#F8FAFC] hover:border-[#CBD5E1]"
+              }`}
+            >
+              <span
+                className={`w-4 h-4 rounded flex items-center justify-center border shrink-0 ${
+                  includeQuizzes
+                    ? "bg-[#1D4ED8] border-[#1D4ED8] text-white"
+                    : "bg-white border-[#CBD5E1]"
+                }`}
+              >
+                {includeQuizzes && <Check className="w-3 h-3" aria-hidden="true" />}
+              </span>
+              <div className="min-w-0">
+                <span className="block text-xs font-semibold text-[#0F172A] truncate">
+                  Interactive Quizzes
+                </span>
+                <span className="block text-[11px] text-[#475569] truncate">
+                  Bilingual MCQs &amp; explanations
+                </span>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              disabled={isAnalyzing}
+              aria-pressed={includeExamPaper}
+              onClick={() => setIncludeExamPaper((prev) => !prev)}
+              className={`flex items-center gap-2.5 px-3.5 py-2.5 rounded-lg border text-left transition-colors cursor-pointer disabled:opacity-50 ${
+                includeExamPaper
+                  ? "border-[#BFDBFE] bg-[#EFF6FF]/60"
+                  : "border-[#E4E7EC] bg-[#F8FAFC] hover:border-[#CBD5E1]"
+              }`}
+            >
+              <span
+                className={`w-4 h-4 rounded flex items-center justify-center border shrink-0 ${
+                  includeExamPaper
+                    ? "bg-[#1D4ED8] border-[#1D4ED8] text-white"
+                    : "bg-white border-[#CBD5E1]"
+                }`}
+              >
+                {includeExamPaper && <Check className="w-3 h-3" aria-hidden="true" />}
+              </span>
+              <div className="min-w-0">
+                <span className="block text-xs font-semibold text-[#0F172A] truncate">
+                  Exam Question Paper
+                </span>
+                <span className="block text-[11px] text-[#475569] truncate">
+                  3-part DE + EN paper &amp; key
+                </span>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              disabled={isAnalyzing}
+              aria-pressed={includePresentationDeck}
+              onClick={() => setIncludePresentationDeck((prev) => !prev)}
+              className={`flex items-center gap-2.5 px-3.5 py-2.5 rounded-lg border text-left transition-colors cursor-pointer disabled:opacity-50 ${
+                includePresentationDeck
+                  ? "border-[#BFDBFE] bg-[#EFF6FF]/60"
+                  : "border-[#E4E7EC] bg-[#F8FAFC] hover:border-[#CBD5E1]"
+              }`}
+            >
+              <span
+                className={`w-4 h-4 rounded flex items-center justify-center border shrink-0 ${
+                  includePresentationDeck
+                    ? "bg-[#1D4ED8] border-[#1D4ED8] text-white"
+                    : "bg-white border-[#CBD5E1]"
+                }`}
+              >
+                {includePresentationDeck && <Check className="w-3 h-3" aria-hidden="true" />}
+              </span>
+              <div className="min-w-0">
+                <span className="block text-xs font-semibold text-[#0F172A] truncate">
+                  Presentation Slides (PPTX)
+                </span>
+                <span className="block text-[11px] text-[#475569] truncate">
+                  16:9 bilingual deck + PDF export
+                </span>
+              </div>
+            </button>
+          </div>
+
+          <div>
+            <label
+              htmlFor="agent-study-goal"
+              className="block text-xs font-medium text-[#334155] mb-1.5"
+            >
+              Optional exam or study focus
+            </label>
+            <input
+              id="agent-study-goal"
+              type="text"
+              maxLength={300}
+              value={studyGoal}
+              onChange={(e) => setStudyGoal(e.target.value)}
+              disabled={isAnalyzing}
+              placeholder="e.g., Goethe B1 exam prep, focus on dative/accusative verbs and reading comprehension"
+              className="w-full h-10 px-3.5 rounded-lg bg-[#F8FAFC] border border-[#CBD5E1] text-sm text-[#0F172A] placeholder:text-[#94A3B8] focus:bg-white focus:border-[#1D4ED8] focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]/15 transition-colors"
+            />
+          </div>
+        </div>
+
         {/* Error Display (Dual-coded icon + clear message) */}
         {displayedError && (
           <div
@@ -612,7 +769,7 @@ export function InputSwitcher({
           >
             <AlertCircle className="w-4 h-4 mt-0.5 shrink-0 text-[#DC2626]" aria-hidden="true" />
             <div className="flex-1">
-              <span className="font-semibold">Analysis Error: </span>
+              <span className="font-semibold">Agent Error: </span>
               <span>{displayedError}</span>
             </div>
           </div>
@@ -621,8 +778,8 @@ export function InputSwitcher({
         {/* Action Row */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pt-2">
           <p className="text-xs text-[#64748B]">
-            Extracts stacked German and English cards, grammar explanations, key vocabulary, and
-            self-test Q&amp;A.
+            Runs live in-browser with full step execution trace and one-click PDF &amp; PPTX
+            downloads.
           </p>
 
           <button
@@ -633,13 +790,13 @@ export function InputSwitcher({
             {isAnalyzing ? (
               <>
                 <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
-                {analysisStatus || "Analyzing German Material..."}
+                {analysisStatus || "Running Study Agent..."}
               </>
             ) : (
               <>
                 {activeTab === "file" && queuedFiles.length > 1
-                  ? `Analyze ${queuedFiles.length} Documents`
-                  : "Analyze Material"}
+                  ? `Run Agent on ${queuedFiles.length} Documents`
+                  : "Run Study Agent"}
                 <ArrowRight className="w-4 h-4" aria-hidden="true" />
               </>
             )}

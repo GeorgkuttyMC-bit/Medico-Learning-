@@ -119,5 +119,33 @@ export function formatStudyMaterialAsMarkdown(material: StudyMaterial): string {
     });
   }
 
+  if (material.examPaper && material.examPaper.parts.length > 0) {
+    const exam = material.examPaper;
+    lines.push("## Exam Question Paper / Prüfungsbogen");
+    lines.push("");
+    lines.push(`### ${exam.examTitleDe}`);
+    lines.push(`*${exam.examTitleEn}*`);
+    lines.push(`Duration: ${exam.durationMinutes} min · Total Marks: ${exam.totalMarks}`);
+    lines.push("");
+    lines.push(`**Hinweise (DE):** ${exam.instructionsDe}`);
+    lines.push(`**Instructions (EN):** ${exam.instructionsEn}`);
+    lines.push("");
+
+    exam.parts.forEach((part, pIdx) => {
+      lines.push(`### Teil ${pIdx + 1}: ${part.partTitleDe} / Part ${pIdx + 1}: ${part.partTitleEn} (${part.marks} marks)`);
+      lines.push(`- **DE:** ${part.instructionsDe}`);
+      lines.push(`- **EN:** ${part.instructionsEn}`);
+      lines.push("");
+
+      part.questions.forEach((q, qIdx) => {
+        lines.push(`**Q${pIdx + 1}.${qIdx + 1} (${q.marks} marks) — DE:** ${q.promptDe}`);
+        lines.push(`*Q${pIdx + 1}.${qIdx + 1} — EN:* ${q.promptEn}`);
+        lines.push(`- **Musterlösung (DE):** ${q.modelAnswerDe}`);
+        lines.push(`- **Model Answer (EN):** ${q.modelAnswerEn}`);
+        lines.push("");
+      });
+    });
+  }
+
   return lines.join("\n");
 }

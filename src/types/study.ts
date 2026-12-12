@@ -35,6 +35,72 @@ export interface StudyQuizQuestion {
   explanationEn: string;
 }
 
+export type ExamQuestionType = 'short_answer' | 'fill_blank' | 'true_false' | 'written_response';
+
+export interface ExamQuestion {
+  promptDe: string;
+  promptEn: string;
+  marks: number;
+  questionType: ExamQuestionType | string;
+  modelAnswerDe: string;
+  modelAnswerEn: string;
+}
+
+export interface ExamPart {
+  partTitleDe: string;
+  partTitleEn: string;
+  instructionsDe: string;
+  instructionsEn: string;
+  marks: number;
+  questions: ExamQuestion[];
+}
+
+export interface ExamPaper {
+  examTitleDe: string;
+  examTitleEn: string;
+  instructionsDe: string;
+  instructionsEn: string;
+  durationMinutes: number;
+  totalMarks: number;
+  parts: ExamPart[];
+}
+
+export interface PresentationSlide {
+  slideNumber: number;
+  category: string;
+  titleDe: string;
+  titleEn: string;
+  bulletsDe: string[];
+  bulletsEn: string[];
+  takeawayDe: string;
+  takeawayEn: string;
+  speakerNotes: string;
+}
+
+export interface PresentationDeck {
+  deckTitleDe: string;
+  deckTitleEn: string;
+  subtitleDe: string;
+  subtitleEn: string;
+  slides: PresentationSlide[];
+}
+
+export type ExportScope = 'all' | 'study' | 'quiz' | 'exam';
+
+export type AgentExecutionStatus = 'running' | 'completed' | 'error' | 'skipped';
+
+export interface AgentExecutionEntry {
+  id: string;
+  timestamp: string;
+  agentName: string;
+  modelOrEngine: string;
+  action: string;
+  status: AgentExecutionStatus;
+  durationMs?: number;
+  summary: string;
+  details?: string[];
+}
+
 export interface StudyMaterial {
   title: string;
   cefrLevel: CefrLevel | string;
@@ -43,6 +109,16 @@ export interface StudyMaterial {
   sections: StudySection[];
   qaList: StudyQA[];
   quizList?: StudyQuizQuestion[];
+  examPaper?: ExamPaper;
+  presentationDeck?: PresentationDeck;
+}
+
+export interface AgentDeliverables {
+  studyMaterials: boolean;
+  quizzes: boolean;
+  examPaper: boolean;
+  presentationDeck: boolean;
+  goal: string;
 }
 
 export type InputSourceType = 'file' | 'url' | 'text';
@@ -53,7 +129,9 @@ export interface SavedStudySession {
   sourceType: InputSourceType;
   sourceLabel: string;
   sourceUrl?: string;
+  goal?: string;
   material: StudyMaterial;
+  executionLog?: AgentExecutionEntry[];
 }
 
 export const CEFR_DESCRIPTIONS: Record<string, string> = {

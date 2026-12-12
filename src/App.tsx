@@ -1,23 +1,47 @@
-import { useEffect, useState } from "react";
-import { AlertCircle, ArrowLeft, Check, Copy, ExternalLink, Printer, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import {
+  AlertCircle,
+  ArrowLeft,
+  Check,
+  Copy,
+  ExternalLink,
+  Loader2,
+  Printer,
+  RefreshCw,
+  X,
+} from "lucide-react";
 import { Header } from "./components/Header";
 import { InputSwitcher, type MultiFileMode } from "./components/InputSwitcher";
 import { BilingualSectionCard } from "./components/BilingualSectionCard";
 import { QAAccordion } from "./components/QAAccordion";
 import { QuizSection } from "./components/QuizSection";
+import { ExamPaperSection } from "./components/ExamPaperSection";
+import { AgentExecutionPanel } from "./components/AgentExecutionPanel";
+import { DownloadCenterCard } from "./components/DownloadCenterCard";
 import { StudySidebar } from "./components/StudySidebar";
 import { formatStudyMaterialAsMarkdown } from "./data/samples";
 import {
   CEFR_DESCRIPTIONS,
+  type AgentDeliverables,
+  type AgentExecutionEntry,
+  type ExamPaper,
+  type ExportScope,
   type InputSourceType,
+  type PresentationDeck,
   type SavedStudySession,
   type StudyMaterial,
+  type StudyQuizQuestion,
 } from "./types/study";
 import { stopGermanSpeech } from "./utils/speech";
 import { compressImageIfNeeded, prepareFilesForUpload } from "./utils/imageCompress";
+import { exportStudyMaterialToPdf } from "./utils/pdfExport";
+import { exportStudyMaterialToPptx } from "./utils/pptxExport";
 
 const STORAGE_KEY = "lesewerk_recent_sessions_v1";
 const MAX_SAVED_SESSIONS = 12;
+const FREE_MODEL_LABEL = "gemini-4-hydrogen (Free)";
+
+type WorkspaceTab = "all" | "study" | "qa" | "quiz" | "exam";
 
 function loadRecentSessions(): SavedStudySession[] {
   try {
@@ -40,14 +64,34 @@ function isSafeHttpUrl(url?: string): boolean {
   }
 }
 
+function formatKb(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  return `${(bytes / 1024).toFixed(1)} KB`;
+}
+
+function makeLogId(): string {
+  return `exec-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+}
+
 export default function App() {
   const [recentSessions, setRecentSessions] = useState<SavedStudySession[]>(() =>
     loadRecentSessions()
   );
   const [activeSession, setActiveSession] = useState<SavedStudySession | null>(null);
+  const [workspaceTab, setWorkspaceTab] = useState<WorkspaceTab>("all");
+
   const [isAnalyzing, setIsAnalyzing] = useState(false);
+  const [isGeneratingAssessments, setIsGeneratingAssessments] = useState(false);
+  const [isBuildingDeck, setIsBuildingDeck] = useState(false);
+  const [isExportingPdf, setIsExportingPdf] = useState(false);
+  const [isExportingPptx, setIsExportingPptx] = useState(false);
+
   const [analysisStatus, setAnalysisStatus] = useState<string | null>(null);
+  const [liveExecutionLog, setLiveExecutionLog] = useState<AgentExecutionEntry[]>([]);
+  const liveLogRef = useRef<AgentExecutionEntry[]>([]);
+
   const [error, setError] = useState<string | null>(null);
+  const [assessmentNotice, setAssessmentNotice] = useState<string | null>(null);
 
   const [showEnglish, setShowEnglish] = useState(true);
   const [showExplanations, setShowExplanations] = useState(true);
@@ -67,44 +111,118 @@ export default function App() {
     return () => stopGermanSpeech();
   }, []);
 
+  // Execution Log helpers (mirrors state into ref so completed runs persist cleanly onto sessions)
+  const resetExecutionLog = () => {
+    liveLogRef.current = [];
+    setLiveExecutionLog([]);
+  };
+
+  const pushExecutionStep = (
+    entry: Omit<AgentExecutionEntry, "id" | "timestamp">
+  ): { id: string; startedAt: number } => {
+    const id = makeLogId();
+    const record: AgentExecutionEntry = {
+      id,
+      timestamp: new Date().toISOString(),
+      ...entry,
+    };
+    const next = [...liveLogRef.current, record];
+    liveLogRef.current = next;
+    setLiveExecutionLog(next);
+    return { id, startedAt: Date.now() };
+  };
+
+  const updateExecutionStep = (
+    id: string,
+    patch: Partial<Omit<AgentExecutionEntry, "id" | "timestamp">>,
+    syncToActiveSession = false
+  ) => {
+    const next = liveLogRef.current.map((item) =>
+      item.id === id ? { ...item, ...patch } : item
+    );
+    liveLogRef.current = next;
+    setLiveExecutionLog(next);
+
+    if (syncToActiveSession) {
+      setActiveSession((prev) => {
+        if (!prev) return prev;
+        const updated: SavedStudySession = {
+          ...prev,
+          executionLog: next,
+        };
+        setRecentSessions((list) =>
+          list.map((s) => (s.id === updated.id ? updated : s))
+        );
+        return updated;
+      });
+    }
+  };
+
   const createSessionRecord = (
     material: StudyMaterial,
     sourceType: InputSourceType,
     sourceLabel: string,
-    sourceUrl?: string
+    sourceUrl?: string,
+    goal?: string,
+    executionLog?: AgentExecutionEntry[]
   ): SavedStudySession => ({
     id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
     createdAt: new Date().toISOString(),
     sourceType,
     sourceLabel,
     sourceUrl,
+    goal: goal || undefined,
     material,
+    executionLog: executionLog ? [...executionLog] : [],
   });
 
   const persistSession = (
     material: StudyMaterial,
     sourceType: InputSourceType,
     sourceLabel: string,
-    sourceUrl?: string
+    sourceUrl?: string,
+    goal?: string,
+    executionLog?: AgentExecutionEntry[]
   ) => {
-    const newSession = createSessionRecord(material, sourceType, sourceLabel, sourceUrl);
+    const newSession = createSessionRecord(
+      material,
+      sourceType,
+      sourceLabel,
+      sourceUrl,
+      goal,
+      executionLog
+    );
     setActiveSession(newSession);
+    setWorkspaceTab("all");
     setRecentSessions((prev) => [newSession, ...prev].slice(0, MAX_SAVED_SESSIONS));
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
-  const postAnalyze = async (formData: FormData): Promise<StudyMaterial> => {
-    const response = await fetch("/api/analyze", {
-      method: "POST",
-      body: formData,
+  const updateActiveSessionMaterial = (
+    updater: (material: StudyMaterial) => StudyMaterial,
+    logOverride?: AgentExecutionEntry[]
+  ) => {
+    setActiveSession((prev) => {
+      if (!prev) return prev;
+      const updatedSession: SavedStudySession = {
+        ...prev,
+        material: updater(prev.material),
+        executionLog: logOverride ?? liveLogRef.current,
+      };
+      setRecentSessions((list) =>
+        list.map((item) => (item.id === updatedSession.id ? updatedSession : item))
+      );
+      return updatedSession;
     });
+  };
 
+  const parseJsonResponse = async <T,>(response: Response): Promise<T> => {
     const rawBody = await response.text();
-    let payload: (StudyMaterial & { error?: string }) | null = null;
+    let payload: (T & { error?: string }) | null = null;
 
     if (rawBody.trim()) {
       try {
-        payload = JSON.parse(rawBody) as StudyMaterial & { error?: string };
+        payload = JSON.parse(rawBody) as T & { error?: string };
       } catch {
         payload = null;
       }
@@ -126,45 +244,276 @@ export default function App() {
       }
       if (response.status === 504) {
         throw new Error(
-          "The analysis request timed out (504). Try analyzing fewer pages at once or switch to 'Separate Sheets' mode."
+          "The agent request timed out (504). Try analyzing fewer pages at once or switch to 'Separate Sheets' mode."
         );
       }
       const snippet = rawBody.replace(/\s+/g, " ").trim().slice(0, 140);
       throw new Error(
         snippet
           ? `Server error (${response.status}): ${snippet}`
-          : `Analysis failed with status ${response.status}. Please try again.`
+          : `Request failed with status ${response.status}. Please try again.`
       );
     }
 
-    if (!payload || !payload.sections || !Array.isArray(payload.sections)) {
-      throw new Error("The analyzer returned an unexpected format. Please try again.");
+    if (!payload) {
+      throw new Error("The agent returned an unexpected empty response. Please try again.");
     }
 
     return payload;
   };
 
-  const runAnalysis = async (
+  const postAnalyzeMaterial = async (formData: FormData): Promise<StudyMaterial> => {
+    const response = await fetch("/api/analyze", {
+      method: "POST",
+      body: formData,
+    });
+    const payload = await parseJsonResponse<StudyMaterial>(response);
+    if (!payload.sections || !Array.isArray(payload.sections)) {
+      throw new Error("The agent returned an unexpected study material format. Please try again.");
+    }
+    return payload;
+  };
+
+  const postGenerateAssessments = async (
+    material: StudyMaterial,
+    goal?: string,
+    variationSeed?: string
+  ): Promise<{ quizList: StudyQuizQuestion[]; examPaper: ExamPaper }> => {
+    const response = await fetch("/api/analyze", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        action: "generate_assessments",
+        title: material.title,
+        cefrLevel: material.cefrLevel,
+        sections: material.sections,
+        goal: goal || undefined,
+        variationSeed: variationSeed || undefined,
+      }),
+    });
+    const payload = await parseJsonResponse<{
+      quizList?: StudyQuizQuestion[];
+      examPaper?: ExamPaper;
+    }>(response);
+    if (!payload.quizList || !payload.examPaper) {
+      throw new Error("Could not generate complete quiz and exam paper. Please try again.");
+    }
+    return {
+      quizList: payload.quizList,
+      examPaper: payload.examPaper,
+    };
+  };
+
+  const postGenerateDeck = async (
+    material: StudyMaterial,
+    goal?: string
+  ): Promise<PresentationDeck> => {
+    const response = await fetch("/api/analyze", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        action: "generate_deck",
+        title: material.title,
+        cefrLevel: material.cefrLevel,
+        summaryDe: material.summaryDe,
+        summaryEn: material.summaryEn,
+        sections: material.sections,
+        qaCount: material.qaList.length,
+        quizCount: material.quizList?.length ?? 0,
+        examTitleDe: material.examPaper?.examTitleDe,
+        examTotalMarks: material.examPaper?.totalMarks,
+        goal: goal || undefined,
+      }),
+    });
+    const payload = await parseJsonResponse<PresentationDeck>(response);
+    if (!payload.slides || !Array.isArray(payload.slides) || payload.slides.length === 0) {
+      throw new Error("Could not author presentation slides. Please try again.");
+    }
+    return payload;
+  };
+
+  /**
+   * Runs the full multi-agent pipeline (Study Agent -> Quiz & Exam Agent -> Slide Deck Agent)
+   * with live step-by-step execution trace visible on the website.
+   */
+  const runMultiAgentOnFormData = async (
     formData: FormData,
+    deliverables: AgentDeliverables,
+    sourceLabel: string
+  ): Promise<StudyMaterial> => {
+    if (deliverables.goal) {
+      formData.append("goal", deliverables.goal);
+    }
+
+    // Agent 1: Extraction & Bilingual Study Materials Agent
+    setAnalysisStatus("Agent 1: Extracting German & English study materials...");
+    const step1 = pushExecutionStep({
+      agentName: "Study Material Agent",
+      modelOrEngine: FREE_MODEL_LABEL,
+      action: "Extract & structure bilingual study sheets",
+      status: "running",
+      summary: `Reading ${sourceLabel} and authoring paired German + English study sections and Q&A...`,
+    });
+
+    let baseMaterial: StudyMaterial;
+    try {
+      baseMaterial = await postAnalyzeMaterial(formData);
+      updateExecutionStep(step1.id, {
+        status: "completed",
+        durationMs: Date.now() - step1.startedAt,
+        summary: `Created ${baseMaterial.sections.length} bilingual study sections (CEFR ${baseMaterial.cefrLevel}) and ${baseMaterial.qaList.length} Q&A pairs.`,
+        details: [
+          `Title: ${baseMaterial.title}`,
+          `Detected Level: CEFR ${baseMaterial.cefrLevel}`,
+          `Study Sections: ${baseMaterial.sections.length} paired DE + EN cards`,
+          `Comprehension Q&A: ${baseMaterial.qaList.length} bilingual items`,
+        ],
+      });
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : "Extraction failed.";
+      updateExecutionStep(step1.id, {
+        status: "error",
+        durationMs: Date.now() - step1.startedAt,
+        summary: message,
+      });
+      throw err;
+    }
+
+    let finalMaterial: StudyMaterial = baseMaterial;
+
+    // Agent 2: Quiz & Exam Paper Agent
+    if (deliverables.quizzes || deliverables.examPaper) {
+      setAnalysisStatus("Agent 2: Authoring bilingual quiz & exam paper...");
+      const step2 = pushExecutionStep({
+        agentName: "Quiz & Exam Agent",
+        modelOrEngine: FREE_MODEL_LABEL,
+        action: "Author bilingual MCQs & 3-part mock exam paper",
+        status: "running",
+        summary: "Drafting German & English quiz items and a structured examination paper with marking scheme...",
+      });
+
+      try {
+        const assessments = await postGenerateAssessments(baseMaterial, deliverables.goal);
+        finalMaterial = {
+          ...finalMaterial,
+          quizList: deliverables.quizzes ? assessments.quizList : undefined,
+          examPaper: deliverables.examPaper ? assessments.examPaper : undefined,
+        };
+        updateExecutionStep(step2.id, {
+          status: "completed",
+          durationMs: Date.now() - step2.startedAt,
+          summary: `Authored ${assessments.quizList.length} bilingual quiz questions and a ${assessments.examPaper.totalMarks}-mark exam paper (${assessments.examPaper.parts.length} parts).`,
+          details: [
+            `Quiz: ${assessments.quizList.length} multiple-choice questions (DE + EN)`,
+            `Exam Title (DE): ${assessments.examPaper.examTitleDe}`,
+            `Exam Title (EN): ${assessments.examPaper.examTitleEn}`,
+            `Structure: ${assessments.examPaper.parts.length} parts · ${assessments.examPaper.durationMinutes} min · ${assessments.examPaper.totalMarks} marks`,
+          ],
+        });
+      } catch (assessErr: unknown) {
+        const reason =
+          assessErr instanceof Error
+            ? assessErr.message
+            : "Could not complete quiz & exam generation.";
+        updateExecutionStep(step2.id, {
+          status: "error",
+          durationMs: Date.now() - step2.startedAt,
+          summary: reason,
+        });
+        setAssessmentNotice(
+          `Study materials are ready, but quizzes/exam paper paused: ${reason}`
+        );
+      }
+    } else {
+      pushExecutionStep({
+        agentName: "Quiz & Exam Agent",
+        modelOrEngine: FREE_MODEL_LABEL,
+        action: "Author bilingual MCQs & mock exam paper",
+        status: "skipped",
+        summary: "Skipped per selected output plan.",
+      });
+    }
+
+    // Agent 3: Presentation Slide Deck Agent (for PPTX export)
+    if (deliverables.presentationDeck) {
+      setAnalysisStatus("Agent 3: Structuring bilingual PowerPoint slide deck...");
+      const step3 = pushExecutionStep({
+        agentName: "Slide Deck Agent",
+        modelOrEngine: FREE_MODEL_LABEL,
+        action: "Design bilingual 16:9 presentation slides",
+        status: "running",
+        summary: "Distilling study cards, vocabulary, quiz, and exam highlights into paired DE + EN slides...",
+      });
+
+      try {
+        const deck = await postGenerateDeck(finalMaterial, deliverables.goal);
+        finalMaterial = {
+          ...finalMaterial,
+          presentationDeck: deck,
+        };
+        updateExecutionStep(step3.id, {
+          status: "completed",
+          durationMs: Date.now() - step3.startedAt,
+          summary: `Structured ${deck.slides.length} bilingual presentation slides ready for PPTX download.`,
+          details: [
+            `Deck Title (DE): ${deck.deckTitleDe}`,
+            `Deck Title (EN): ${deck.deckTitleEn}`,
+            ...deck.slides
+              .slice(0, 6)
+              .map((s, idx) => `Slide ${idx + 1}: ${s.titleDe} / ${s.titleEn}`),
+          ],
+        });
+      } catch (deckErr: unknown) {
+        const reason =
+          deckErr instanceof Error ? deckErr.message : "Slide deck authoring paused.";
+        updateExecutionStep(step3.id, {
+          status: "error",
+          durationMs: Date.now() - step3.startedAt,
+          summary: `${reason} You can retry when clicking Download PPTX.`,
+        });
+      }
+    } else {
+      pushExecutionStep({
+        agentName: "Slide Deck Agent",
+        modelOrEngine: FREE_MODEL_LABEL,
+        action: "Design bilingual 16:9 presentation slides",
+        status: "skipped",
+        summary: "Deferred — will run automatically on demand when you click Download PPTX.",
+      });
+    }
+
+    return finalMaterial;
+  };
+
+  const executeAgentPipeline = async (
+    formData: FormData,
+    deliverables: AgentDeliverables,
     sourceType: InputSourceType,
     sourceLabel: string,
-    sourceUrl?: string,
-    statusLabel?: string
+    sourceUrl?: string
   ) => {
     stopGermanSpeech();
     setActiveSpeechId(null);
     setError(null);
+    setAssessmentNotice(null);
+    resetExecutionLog();
     setIsAnalyzing(true);
-    setAnalysisStatus(statusLabel ?? "Analyzing German Material...");
 
     try {
-      const payload = await postAnalyze(formData);
-      persistSession(payload, sourceType, sourceLabel, sourceUrl);
+      const finalMaterial = await runMultiAgentOnFormData(formData, deliverables, sourceLabel);
+      persistSession(
+        finalMaterial,
+        sourceType,
+        sourceLabel,
+        sourceUrl,
+        deliverables.goal,
+        liveLogRef.current
+      );
     } catch (err: unknown) {
       setError(
         err instanceof Error
           ? err.message
-          : "Network error while contacting the analyzer. Please try again."
+          : "Network error while contacting the Study Agent. Please try again."
       );
     } finally {
       setIsAnalyzing(false);
@@ -172,42 +521,64 @@ export default function App() {
     }
   };
 
-  const handleAnalyzeFiles = async (files: File[], mode: MultiFileMode) => {
+  const handleAnalyzeFiles = async (
+    files: File[],
+    mode: MultiFileMode,
+    deliverables: AgentDeliverables
+  ) => {
     if (files.length === 0) return;
 
     if (files.length === 1 || mode === "combined") {
       stopGermanSpeech();
       setActiveSpeechId(null);
       setError(null);
+      setAssessmentNotice(null);
+      resetExecutionLog();
       setIsAnalyzing(true);
-      setAnalysisStatus(
+
+      const sourceLabel =
         files.length === 1
-          ? `Preparing ${files[0].name}...`
-          : `Preparing ${files.length} documents...`
-      );
+          ? files[0].name
+          : `${files.length} documents · ${files[0].name} + ${files.length - 1} more`;
+
+      setAnalysisStatus(`Preparing ${sourceLabel}...`);
+      const prepStep = pushExecutionStep({
+        agentName: "Document Prep",
+        modelOrEngine: "Client Image Optimizer",
+        action: "Validate & optimize uploaded documents",
+        status: "running",
+        summary: `Preparing ${files.length} ${files.length === 1 ? "file" : "files"} for upload...`,
+      });
 
       try {
         const preparedFiles = await prepareFilesForUpload(files);
+        const totalPreparedBytes = preparedFiles.reduce((sum, f) => sum + f.size, 0);
+        updateExecutionStep(prepStep.id, {
+          status: "completed",
+          durationMs: Date.now() - prepStep.startedAt,
+          summary: `Prepared ${preparedFiles.length} ${
+            preparedFiles.length === 1 ? "document" : "documents"
+          } (${formatKb(totalPreparedBytes)} total).`,
+          details: preparedFiles.map((f, i) => `${i + 1}. ${f.name} (${formatKb(f.size)})`),
+        });
+
         const formData = new FormData();
         preparedFiles.forEach((file) => formData.append("files", file));
 
-        const sourceLabel =
-          files.length === 1
-            ? files[0].name
-            : `${files.length} documents · ${files[0].name} + ${files.length - 1} more`;
-        setAnalysisStatus(
-          files.length === 1
-            ? `Analyzing ${files[0].name}...`
-            : `Combining ${files.length} documents...`
+        const finalMaterial = await runMultiAgentOnFormData(formData, deliverables, sourceLabel);
+        persistSession(
+          finalMaterial,
+          "file",
+          sourceLabel,
+          undefined,
+          deliverables.goal,
+          liveLogRef.current
         );
-
-        const payload = await postAnalyze(formData);
-        persistSession(payload, "file", sourceLabel);
       } catch (err: unknown) {
         setError(
           err instanceof Error
             ? err.message
-            : "Network error while contacting the analyzer. Please try again."
+            : "Network error while contacting the Study Agent. Please try again."
         );
       } finally {
         setIsAnalyzing(false);
@@ -216,10 +587,12 @@ export default function App() {
       return;
     }
 
-    // Separate Study Sheets mode: analyze each document sequentially and save all sheets
+    // Separate Study Sheets mode: run agent on each file sequentially
     stopGermanSpeech();
     setActiveSpeechId(null);
     setError(null);
+    setAssessmentNotice(null);
+    resetExecutionLog();
     setIsAnalyzing(true);
 
     const createdSessions: SavedStudySession[] = [];
@@ -228,14 +601,27 @@ export default function App() {
     try {
       for (let i = 0; i < files.length; i++) {
         const file = files[i];
-        setAnalysisStatus(`Analyzing ${i + 1} of ${files.length}...`);
+        setAnalysisStatus(`Document ${i + 1} of ${files.length}: ${file.name}`);
 
         try {
           const preparedFile = await compressImageIfNeeded(file);
           const formData = new FormData();
           formData.append("files", preparedFile);
-          const payload = await postAnalyze(formData);
-          const session = createSessionRecord(payload, "file", file.name);
+
+          const finalMaterial = await runMultiAgentOnFormData(
+            formData,
+            deliverables,
+            `Document ${i + 1}/${files.length}: ${file.name}`
+          );
+
+          const session = createSessionRecord(
+            finalMaterial,
+            "file",
+            file.name,
+            undefined,
+            deliverables.goal,
+            liveLogRef.current
+          );
           createdSessions.push(session);
           setRecentSessions((prev) => [session, ...prev].slice(0, MAX_SAVED_SESSIONS));
         } catch (err: unknown) {
@@ -246,6 +632,7 @@ export default function App() {
 
       if (createdSessions.length > 0) {
         setActiveSession(createdSessions[0]);
+        setWorkspaceTab("all");
         window.scrollTo({ top: 0, behavior: "smooth" });
       }
 
@@ -262,7 +649,7 @@ export default function App() {
     }
   };
 
-  const handleAnalyzeUrl = (url: string) => {
+  const handleAnalyzeUrl = (url: string, deliverables: AgentDeliverables) => {
     const formData = new FormData();
     formData.append("url", url);
     let hostname = url;
@@ -271,38 +658,303 @@ export default function App() {
     } catch {
       // Keep raw string fallback
     }
-    void runAnalysis(formData, "url", hostname, url);
+    void executeAgentPipeline(formData, deliverables, "url", hostname, url);
   };
 
-  const handleAnalyzeText = (text: string, label?: string) => {
+  const handleAnalyzeText = (text: string, deliverables: AgentDeliverables, label?: string) => {
     const formData = new FormData();
     formData.append("text", text);
-    void runAnalysis(formData, "text", label || "Pasted German Passage");
+    void executeAgentPipeline(formData, deliverables, "text", label || "Pasted German Passage");
+  };
+
+  const handleRegenerateAssessments = async () => {
+    if (!activeSession || isGeneratingAssessments) return;
+    stopGermanSpeech();
+    setActiveSpeechId(null);
+    setAssessmentNotice(null);
+    setError(null);
+    setIsGeneratingAssessments(true);
+
+    // Sync live log from active session first
+    liveLogRef.current = activeSession.executionLog ?? liveLogRef.current;
+    const step = pushExecutionStep({
+      agentName: "Quiz & Exam Agent",
+      modelOrEngine: FREE_MODEL_LABEL,
+      action: "Generate fresh quiz & exam question paper",
+      status: "running",
+      summary: "Authoring a new set of bilingual quiz questions and a 3-part mock exam paper...",
+    });
+
+    try {
+      const variationSeed = `set-${Date.now().toString(36)}`;
+      const assessments = await postGenerateAssessments(
+        activeSession.material,
+        activeSession.goal,
+        variationSeed
+      );
+      updateExecutionStep(
+        step.id,
+        {
+          status: "completed",
+          durationMs: Date.now() - step.startedAt,
+          summary: `Generated fresh ${assessments.quizList.length}-question quiz and ${assessments.examPaper.totalMarks}-mark exam paper.`,
+          details: [
+            `Exam Title (DE): ${assessments.examPaper.examTitleDe}`,
+            `Exam Title (EN): ${assessments.examPaper.examTitleEn}`,
+          ],
+        },
+        false
+      );
+      updateActiveSessionMaterial(
+        (material) => ({
+          ...material,
+          quizList: assessments.quizList,
+          examPaper: assessments.examPaper,
+        }),
+        liveLogRef.current
+      );
+    } catch (err: unknown) {
+      const message =
+        err instanceof Error
+          ? err.message
+          : "Could not generate a new quiz and exam paper right now. Please try again.";
+      updateExecutionStep(
+        step.id,
+        {
+          status: "error",
+          durationMs: Date.now() - step.startedAt,
+          summary: message,
+        },
+        true
+      );
+      setAssessmentNotice(message);
+    } finally {
+      setIsGeneratingAssessments(false);
+    }
+  };
+
+  const handleDownloadPdf = (scope: ExportScope, includeAnswers: boolean) => {
+    if (!activeSession || isExportingPdf) return;
+    setError(null);
+    setIsExportingPdf(true);
+
+    liveLogRef.current = activeSession.executionLog ?? liveLogRef.current;
+    const scopeName =
+      scope === "all"
+        ? "Complete Bilingual Study Pack"
+        : scope === "study"
+        ? "Study Materials & Q&A"
+        : scope === "quiz"
+        ? "Content Quiz"
+        : "Exam Question Paper";
+
+    const step = pushExecutionStep({
+      agentName: "PDF Export Agent",
+      modelOrEngine: "jsPDF Vector Compiler",
+      action: `Compile ${scopeName} PDF`,
+      status: "running",
+      summary: `Laying out A4 bilingual PDF (${includeAnswers ? "with answer keys" : "blank student version"})...`,
+    });
+
+    // Yield one frame so React renders the running trace before synchronous PDF compilation
+    window.setTimeout(() => {
+      try {
+        const result = exportStudyMaterialToPdf(activeSession.material, {
+          scope,
+          includeAnswers,
+          goal: activeSession.goal,
+        });
+        updateExecutionStep(
+          step.id,
+          {
+            status: "completed",
+            durationMs: Date.now() - step.startedAt,
+            summary: `Downloaded ${result.fileName} (${result.pageCount} pages · ${formatKb(result.sizeBytes)}).`,
+            details: [
+              `File: ${result.fileName}`,
+              `Pages: ${result.pageCount} A4 pages`,
+              `File Size: ${formatKb(result.sizeBytes)}`,
+              `Answer Keys / Marking Scheme: ${includeAnswers ? "Included" : "Hidden (Blank Paper)"}`,
+            ],
+          },
+          true
+        );
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : "PDF generation failed.";
+        updateExecutionStep(
+          step.id,
+          {
+            status: "error",
+            durationMs: Date.now() - step.startedAt,
+            summary: msg,
+          },
+          true
+        );
+        setError(`PDF export failed: ${msg}`);
+      } finally {
+        setIsExportingPdf(false);
+      }
+    }, 30);
+  };
+
+  const handleDownloadPptx = async (
+    scope: ExportScope,
+    includeAnswers: boolean,
+    forceRebuildDeck = false
+  ) => {
+    if (!activeSession || isExportingPptx || isBuildingDeck) return;
+    setError(null);
+
+    liveLogRef.current = activeSession.executionLog ?? liveLogRef.current;
+
+    let deckToUse: PresentationDeck | undefined = activeSession.material.presentationDeck;
+    const needsAiDeck = (scope === "all" || scope === "study") && (!deckToUse || forceRebuildDeck);
+
+    if (needsAiDeck) {
+      setIsBuildingDeck(true);
+      const deckStep = pushExecutionStep({
+        agentName: "Slide Deck Agent",
+        modelOrEngine: FREE_MODEL_LABEL,
+        action: forceRebuildDeck
+          ? "Rebuild bilingual presentation slide blueprint"
+          : "Author bilingual presentation slide blueprint",
+        status: "running",
+        summary: "Structuring German & English slides, key takeaways, and speaker notes...",
+      });
+
+      try {
+        deckToUse = await postGenerateDeck(activeSession.material, activeSession.goal);
+        updateExecutionStep(
+          deckStep.id,
+          {
+            status: "completed",
+            durationMs: Date.now() - deckStep.startedAt,
+            summary: `Authored ${deckToUse.slides.length} bilingual presentation slides (DE + EN).`,
+            details: [
+              `Deck Title (DE): ${deckToUse.deckTitleDe}`,
+              `Deck Title (EN): ${deckToUse.deckTitleEn}`,
+              ...deckToUse.slides
+                .slice(0, 6)
+                .map((s, idx) => `Slide ${idx + 1}: ${s.titleDe} / ${s.titleEn}`),
+            ],
+          },
+          false
+        );
+        updateActiveSessionMaterial(
+          (mat) => ({ ...mat, presentationDeck: deckToUse }),
+          liveLogRef.current
+        );
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : "Could not author slide blueprint.";
+        updateExecutionStep(
+          deckStep.id,
+          {
+            status: "error",
+            durationMs: Date.now() - deckStep.startedAt,
+            summary: `${msg} Proceeding with direct structured bilingual slides.`,
+          },
+          true
+        );
+      } finally {
+        setIsBuildingDeck(false);
+      }
+    }
+
+    setIsExportingPptx(true);
+    const scopeName =
+      scope === "all"
+        ? "Complete Bilingual Presentation"
+        : scope === "study"
+        ? "Study Materials Deck"
+        : scope === "quiz"
+        ? "Content Quiz Deck"
+        : "Exam Paper Deck";
+
+    const compileStep = pushExecutionStep({
+      agentName: "PPTX Export Agent",
+      modelOrEngine: "PptxGenJS 16:9 Compiler",
+      action: `Compile ${scopeName} (.pptx)`,
+      status: "running",
+      summary: "Rendering widescreen German & English PowerPoint slides and speaker notes...",
+    });
+
+    try {
+      const result = await exportStudyMaterialToPptx(activeSession.material, {
+        scope,
+        includeAnswers,
+        deck: deckToUse,
+        goal: activeSession.goal,
+      });
+      updateExecutionStep(
+        compileStep.id,
+        {
+          status: "completed",
+          durationMs: Date.now() - compileStep.startedAt,
+          summary: `Downloaded ${result.fileName} (${result.slideCount} slides · ${formatKb(result.sizeBytes)}).`,
+          details: [
+            `File: ${result.fileName}`,
+            `Slides: ${result.slideCount} widescreen 16:9 slides`,
+            `File Size: ${formatKb(result.sizeBytes)}`,
+            `Answer Keys / Marking Scheme: ${includeAnswers ? "Included" : "Hidden"}`,
+          ],
+        },
+        true
+      );
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "PPTX compilation failed.";
+      updateExecutionStep(
+        compileStep.id,
+        {
+          status: "error",
+          durationMs: Date.now() - compileStep.startedAt,
+          summary: msg,
+        },
+        true
+      );
+      setError(`PowerPoint export failed: ${msg}`);
+    } finally {
+      setIsExportingPptx(false);
+    }
   };
 
   const handleNewAnalysis = () => {
     stopGermanSpeech();
     setActiveSpeechId(null);
     setActiveSession(null);
+    setWorkspaceTab("all");
     setError(null);
+    setAssessmentNotice(null);
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
-  const handleNavigate = (target: "analyzer" | "cards" | "qa" | "quiz" | "recent") => {
+  const handleNavigate = (target: "analyzer" | "cards" | "quiz" | "exam" | "recent") => {
     if (target === "analyzer") {
       handleNewAnalysis();
       return;
     }
     if (target === "cards" && activeSession) {
-      document.getElementById("study-cards")?.scrollIntoView({ behavior: "smooth" });
-      return;
-    }
-    if (target === "qa" && activeSession) {
-      document.getElementById("practice-qa")?.scrollIntoView({ behavior: "smooth" });
+      setWorkspaceTab("all");
+      window.setTimeout(() => {
+        document.getElementById("study-cards")?.scrollIntoView({ behavior: "smooth" });
+      }, 30);
       return;
     }
     if (target === "quiz" && activeSession) {
-      document.getElementById("content-quiz")?.scrollIntoView({ behavior: "smooth" });
+      if (workspaceTab !== "all" && workspaceTab !== "quiz") {
+        setWorkspaceTab("quiz");
+      }
+      window.setTimeout(() => {
+        document.getElementById("content-quiz")?.scrollIntoView({ behavior: "smooth" });
+      }, 30);
+      return;
+    }
+    if (target === "exam" && activeSession) {
+      if (workspaceTab !== "all" && workspaceTab !== "exam") {
+        setWorkspaceTab("exam");
+      }
+      window.setTimeout(() => {
+        document.getElementById("exam-paper")?.scrollIntoView({ behavior: "smooth" });
+      }, 30);
       return;
     }
     if (target === "recent") {
@@ -331,36 +983,54 @@ export default function App() {
 
   const activeMaterial = activeSession?.material ?? null;
   const hasQuiz = Boolean(activeMaterial?.quizList && activeMaterial.quizList.length > 0);
+  const hasExamPaper = Boolean(
+    activeMaterial?.examPaper && activeMaterial.examPaper.parts.length > 0
+  );
   const cefrLabel = activeMaterial?.cefrLevel
     ? CEFR_DESCRIPTIONS[activeMaterial.cefrLevel.toUpperCase()] || "German"
     : null;
+
+  const isAnyAgentRunning =
+    isAnalyzing || isGeneratingAssessments || isBuildingDeck || isExportingPdf || isExportingPptx;
+
+  const displayedExecutionEntries = activeSession
+    ? liveExecutionLog.length > 0
+      ? liveExecutionLog
+      : activeSession.executionLog ?? []
+    : liveExecutionLog;
+
+  const showStudySection = workspaceTab === "all" || workspaceTab === "study";
+  const showQaSection = workspaceTab === "all" || workspaceTab === "qa";
+  const showQuizSection = workspaceTab === "all" || workspaceTab === "quiz";
+  const showExamSection = workspaceTab === "all" || workspaceTab === "exam";
 
   return (
     <div className="min-h-screen flex flex-col bg-[#F7F8FA] text-[#0F172A]">
       <Header
         hasStudySheet={Boolean(activeMaterial)}
         hasQuiz={hasQuiz}
+        hasExamPaper={hasExamPaper}
         onNavigate={handleNavigate}
         onNewAnalysis={handleNewAnalysis}
       />
 
       <main className="flex-1 w-full max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-12">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-start">
-          {/* Primary Reading & Input Stage (8 columns on desktop) */}
+          {/* Primary Reading & Agent Stage (8 columns on desktop) */}
           <div className="lg:col-span-8 space-y-8 min-w-0">
             {!activeMaterial ? (
               <>
                 <div className="space-y-3 max-w-2xl">
                   <p className="text-xs font-medium text-[#1D4ED8] tracking-wide">
-                    German–English Educational Analyzer
+                    German–English Bilingual Study Agent
                   </p>
                   <h1 className="text-3xl sm:text-4xl lg:text-[2.65rem] font-semibold tracking-tight text-[#0F172A] leading-[1.15]">
-                    Turn German worksheets, PDFs, and articles into bilingual study sheets
+                    Turn German worksheets and articles into study sheets, quizzes, and exam papers
                   </h1>
                   <p className="text-base text-[#475569] leading-relaxed">
-                    Upload one or more textbook pages, drop in multiple PDF handouts, or paste a
-                    German web article. Lesewerk extracts each passage into stacked German and
-                    English study cards with clear explanations and comprehension Q&amp;A.
+                    Upload textbook photos or PDFs, paste a link, or drop in German text. Watch the
+                    free Gemini study agents execute step by step and download everything in PDF or
+                    PowerPoint (PPTX) format.
                   </p>
                 </div>
 
@@ -369,33 +1039,19 @@ export default function App() {
                   analysisStatus={analysisStatus}
                   error={error}
                   onClearError={() => setError(null)}
-                  onAnalyzeFiles={(files, mode) => void handleAnalyzeFiles(files, mode)}
+                  onAnalyzeFiles={(files, mode, deliverables) =>
+                    void handleAnalyzeFiles(files, mode, deliverables)
+                  }
                   onAnalyzeUrl={handleAnalyzeUrl}
                   onAnalyzeText={handleAnalyzeText}
                 />
 
-                {isAnalyzing && (
-                  <div
-                    aria-live="polite"
-                    className="bg-white border border-[#E4E7EC] rounded-xl p-6 sm:p-8 space-y-5"
-                  >
-                    <div className="flex items-center justify-between gap-4">
-                      <p className="text-sm font-medium text-[#0F172A]">
-                        {analysisStatus ||
-                          "Extracting German sections, bilingual explanations, and Q&A..."}
-                      </p>
-                      <span className="text-xs font-mono text-[#64748B]">Processing</span>
-                    </div>
-                    <div className="space-y-3 animate-pulse">
-                      <div className="h-4 bg-[#E2E8F0] rounded w-3/4" />
-                      <div className="h-4 bg-[#F1F5F9] rounded w-full" />
-                      <div className="h-4 bg-[#F1F5F9] rounded w-5/6" />
-                      <div className="pt-4 border-t border-[#F1F5F9] space-y-2.5">
-                        <div className="h-3.5 bg-[#F1F5F9] rounded w-2/3" />
-                        <div className="h-3.5 bg-[#F1F5F9] rounded w-4/5" />
-                      </div>
-                    </div>
-                  </div>
+                {displayedExecutionEntries.length > 0 && (
+                  <AgentExecutionPanel
+                    entries={displayedExecutionEntries}
+                    isRunning={isAnyAgentRunning}
+                    defaultExpanded={true}
+                  />
                 )}
               </>
             ) : (
@@ -425,6 +1081,44 @@ export default function App() {
                     </div>
                   )}
 
+                  {assessmentNotice && (
+                    <div
+                      role="status"
+                      className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-lg bg-[#FFFBEB] border border-[#FDE68A] text-sm text-[#92400E] no-print"
+                    >
+                      <div className="flex items-start gap-2.5">
+                        <AlertCircle
+                          className="w-4 h-4 mt-0.5 shrink-0 text-[#D97706]"
+                          aria-hidden="true"
+                        />
+                        <span>{assessmentNotice}</span>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          disabled={isGeneratingAssessments}
+                          onClick={() => void handleRegenerateAssessments()}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#92400E] bg-white border border-[#FCD34D] hover:bg-[#FEF3C7] rounded-md transition-colors whitespace-nowrap cursor-pointer disabled:opacity-50"
+                        >
+                          {isGeneratingAssessments ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                          ) : (
+                            <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+                          )}
+                          Retry Quizzes &amp; Exam
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setAssessmentNotice(null)}
+                          aria-label="Dismiss assessment notice"
+                          className="p-1 text-[#92400E] hover:text-[#78350F] rounded cursor-pointer"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
                   <div className="flex flex-wrap items-center justify-between gap-4 no-print">
                     <button
                       type="button"
@@ -432,10 +1126,10 @@ export default function App() {
                       className="inline-flex items-center gap-2 text-sm font-medium text-[#475569] hover:text-[#0F172A] transition-colors cursor-pointer"
                     >
                       <ArrowLeft className="w-4 h-4" aria-hidden="true" />
-                      Analyze More Documents
+                      Run Agent on New Content
                     </button>
 
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <button
                         type="button"
                         onClick={handleCopyMarkdown}
@@ -460,7 +1154,7 @@ export default function App() {
                         className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[38px] text-xs font-medium text-[#334155] hover:text-[#0F172A] bg-white border border-[#E4E7EC] hover:border-[#CBD5E1] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                       >
                         <Printer className="w-3.5 h-3.5" aria-hidden="true" />
-                        Print Sheet
+                        Print Pack
                       </button>
                     </div>
                   </div>
@@ -486,11 +1180,27 @@ export default function App() {
                       <span className="font-mono tabular-nums">
                         {activeMaterial.qaList.length} Q&amp;A
                       </span>
-                      {activeMaterial.quizList && activeMaterial.quizList.length > 0 && (
+                      {hasQuiz && (
                         <>
                           <span aria-hidden="true">·</span>
                           <span className="font-mono tabular-nums">
-                            {activeMaterial.quizList.length} Quiz
+                            {activeMaterial.quizList?.length} Quiz
+                          </span>
+                        </>
+                      )}
+                      {hasExamPaper && activeMaterial.examPaper && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="font-mono tabular-nums">
+                            {activeMaterial.examPaper.totalMarks}-pt Exam
+                          </span>
+                        </>
+                      )}
+                      {activeMaterial.presentationDeck && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="font-mono tabular-nums">
+                            {activeMaterial.presentationDeck.slides.length} Slides
                           </span>
                         </>
                       )}
@@ -520,6 +1230,13 @@ export default function App() {
                       {activeMaterial.title}
                     </h1>
 
+                    {activeSession?.goal && (
+                      <p className="text-xs text-[#475569]">
+                        <span className="font-medium text-[#0F172A]">Exam / Study Focus: </span>
+                        {activeSession.goal}
+                      </p>
+                    )}
+
                     {(activeMaterial.summaryDe || activeMaterial.summaryEn) && (
                       <div className="pt-3 border-t border-[#F1F5F9] space-y-2">
                         {activeMaterial.summaryDe && (
@@ -535,44 +1252,217 @@ export default function App() {
                       </div>
                     )}
                   </div>
-                </section>
 
-                {/* Stacked Bilingual Cards */}
-                <section id="study-cards" aria-label="Bilingual study sections" className="space-y-6 scroll-mt-24">
-                  {activeMaterial.sections.map((section, idx) => (
-                    <BilingualSectionCard
-                      key={`section-${activeSession?.id}-${idx}`}
-                      section={section}
-                      index={idx}
-                      globalShowEnglish={showEnglish}
-                      showExplanations={showExplanations}
-                      speechRate={speechRate}
-                      activeSpeechId={activeSpeechId}
-                      onSpeechStateChange={setActiveSpeechId}
+                  {/* PDF & PowerPoint (PPTX) Agent Download Center */}
+                  <DownloadCenterCard
+                    material={activeMaterial}
+                    isExportingPdf={isExportingPdf}
+                    isExportingPptx={isExportingPptx}
+                    isBuildingDeck={isBuildingDeck}
+                    onDownloadPdf={handleDownloadPdf}
+                    onDownloadPptx={(scope, includeAnswers, forceRebuild) =>
+                      void handleDownloadPptx(scope, includeAnswers, forceRebuild)
+                    }
+                  />
+
+                  {/* Live & Persistent Agent Execution Trace */}
+                  {displayedExecutionEntries.length > 0 && (
+                    <AgentExecutionPanel
+                      entries={displayedExecutionEntries}
+                      isRunning={isAnyAgentRunning}
+                      defaultExpanded={true}
                     />
-                  ))}
+                  )}
+
+                  {/* Deliverable Focus Tabs */}
+                  <div className="flex flex-wrap items-center justify-between gap-3 no-print">
+                    <div
+                      role="tablist"
+                      aria-label="Study package sections"
+                      className="inline-flex flex-wrap items-center gap-1 p-1 bg-[#E2E8F0]/60 rounded-lg"
+                    >
+                      {(
+                        [
+                          { id: "all", label: "Complete Pack" },
+                          { id: "study", label: `Study Cards (${activeMaterial.sections.length})` },
+                          { id: "qa", label: `Q&A (${activeMaterial.qaList.length})` },
+                          {
+                            id: "quiz",
+                            label: hasQuiz ? `Quiz (${activeMaterial.quizList?.length})` : "Quiz",
+                          },
+                          {
+                            id: "exam",
+                            label:
+                              hasExamPaper && activeMaterial.examPaper
+                                ? `Exam Paper (${activeMaterial.examPaper.totalMarks} pts)`
+                                : "Exam Paper",
+                          },
+                        ] as const
+                      ).map((tab) => (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          role="tab"
+                          aria-selected={workspaceTab === tab.id}
+                          onClick={() => setWorkspaceTab(tab.id)}
+                          className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                            workspaceTab === tab.id
+                              ? "bg-white text-[#0F172A] shadow-xs"
+                              : "text-[#475569] hover:text-[#0F172A]"
+                          }`}
+                        >
+                          {tab.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    {(!hasQuiz || !hasExamPaper) && (
+                      <button
+                        type="button"
+                        disabled={isGeneratingAssessments}
+                        onClick={() => void handleRegenerateAssessments()}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-[#1D4ED8] hover:bg-[#1E40AF] disabled:bg-[#94A3B8] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-not-allowed"
+                      >
+                        {isGeneratingAssessments ? (
+                          <>
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                            Building Quiz &amp; Exam...
+                          </>
+                        ) : (
+                          <>
+                            <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+                            Generate Quiz &amp; Exam Paper
+                          </>
+                        )}
+                      </button>
+                    )}
+                  </div>
                 </section>
 
-                {/* Interactive Q&A Accordion */}
-                <QAAccordion
-                  key={`qa-${activeSession?.id}`}
-                  qaList={activeMaterial.qaList}
-                  globalShowEnglish={showEnglish}
-                  speechRate={speechRate}
-                  activeSpeechId={activeSpeechId}
-                  onSpeechStateChange={setActiveSpeechId}
-                />
+                {/* Stacked Bilingual Study Cards */}
+                {showStudySection && (
+                  <section
+                    id="study-cards"
+                    aria-label="Bilingual study sections"
+                    className="space-y-6 scroll-mt-24"
+                  >
+                    {activeMaterial.sections.map((section, idx) => (
+                      <BilingualSectionCard
+                        key={`section-${activeSession?.id}-${idx}`}
+                        section={section}
+                        index={idx}
+                        globalShowEnglish={showEnglish}
+                        showExplanations={showExplanations}
+                        speechRate={speechRate}
+                        activeSpeechId={activeSpeechId}
+                        onSpeechStateChange={setActiveSpeechId}
+                      />
+                    ))}
+                  </section>
+                )}
 
-                {/* Content-Based Bilingual Multiple-Choice Quiz */}
-                {activeMaterial.quizList && activeMaterial.quizList.length > 0 && (
-                  <QuizSection
-                    key={`quiz-${activeSession?.id}`}
-                    quizList={activeMaterial.quizList}
+                {/* Interactive Bilingual Q&A Accordion */}
+                {showQaSection && (
+                  <QAAccordion
+                    key={`qa-${activeSession?.id}`}
+                    qaList={activeMaterial.qaList}
                     globalShowEnglish={showEnglish}
                     speechRate={speechRate}
                     activeSpeechId={activeSpeechId}
                     onSpeechStateChange={setActiveSpeechId}
                   />
+                )}
+
+                {/* Content-Based Bilingual Multiple-Choice Quiz */}
+                {showQuizSection && hasQuiz && activeMaterial.quizList && (
+                  <QuizSection
+                    key={`quiz-${activeSession?.id}-${activeMaterial.quizList[0]?.questionDe.slice(0, 16)}`}
+                    quizList={activeMaterial.quizList}
+                    globalShowEnglish={showEnglish}
+                    speechRate={speechRate}
+                    activeSpeechId={activeSpeechId}
+                    onSpeechStateChange={setActiveSpeechId}
+                    onRegenerateAssessments={() => void handleRegenerateAssessments()}
+                    isRegenerating={isGeneratingAssessments}
+                  />
+                )}
+
+                {workspaceTab === "quiz" && !hasQuiz && (
+                  <section className="bg-white border border-[#E4E7EC] rounded-xl p-8 text-center space-y-4">
+                    <h2 className="text-lg font-semibold text-[#0F172A]">
+                      No Quiz Generated Yet for This Sheet
+                    </h2>
+                    <p className="text-sm text-[#64748B] max-w-md mx-auto">
+                      Ask the study agent to create a bilingual German &amp; English quiz and mock
+                      exam paper based on these study sections.
+                    </p>
+                    <button
+                      type="button"
+                      disabled={isGeneratingAssessments}
+                      onClick={() => void handleRegenerateAssessments()}
+                      className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium text-white bg-[#1D4ED8] hover:bg-[#1E40AF] disabled:bg-[#94A3B8] rounded-lg transition-colors cursor-pointer"
+                    >
+                      {isGeneratingAssessments ? (
+                        <>
+                          <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                          Generating Quiz &amp; Exam Paper...
+                        </>
+                      ) : (
+                        <>
+                          <RefreshCw className="w-4 h-4" aria-hidden="true" />
+                          Generate Bilingual Quiz &amp; Exam Paper
+                        </>
+                      )}
+                    </button>
+                  </section>
+                )}
+
+                {/* Bilingual German & English Exam Question Paper */}
+                {showExamSection && hasExamPaper && activeMaterial.examPaper && (
+                  <ExamPaperSection
+                    key={`exam-${activeSession?.id}-${activeMaterial.examPaper.examTitleDe.slice(0, 16)}`}
+                    examPaper={activeMaterial.examPaper}
+                    cefrLevel={activeMaterial.cefrLevel}
+                    speechRate={speechRate}
+                    activeSpeechId={activeSpeechId}
+                    onSpeechStateChange={setActiveSpeechId}
+                    onRegenerateAssessments={() => void handleRegenerateAssessments()}
+                    isRegenerating={isGeneratingAssessments}
+                    onDownloadExamPdf={(includeAns) => handleDownloadPdf("exam", includeAns)}
+                    onDownloadExamPptx={(includeAns) =>
+                      void handleDownloadPptx("exam", includeAns, false)
+                    }
+                  />
+                )}
+
+                {workspaceTab === "exam" && !hasExamPaper && (
+                  <section className="bg-white border border-[#E4E7EC] rounded-xl p-8 text-center space-y-4">
+                    <h2 className="text-lg font-semibold text-[#0F172A]">
+                      No Exam Paper Generated Yet for This Sheet
+                    </h2>
+                    <p className="text-sm text-[#64748B] max-w-md mx-auto">
+                      Generate a structured 3-part German &amp; English exam question paper with
+                      mark allocations and a bilingual marking scheme.
+                    </p>
+                    <button
+                      type="button"
+                      disabled={isGeneratingAssessments}
+                      onClick={() => void handleRegenerateAssessments()}
+                      className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium text-white bg-[#1D4ED8] hover:bg-[#1E40AF] disabled:bg-[#94A3B8] rounded-lg transition-colors cursor-pointer"
+                    >
+                      {isGeneratingAssessments ? (
+                        <>
+                          <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                          Generating Exam Paper...
+                        </>
+                      ) : (
+                        <>
+                          <RefreshCw className="w-4 h-4" aria-hidden="true" />
+                          Generate Bilingual Exam Paper
+                        </>
+                      )}
+                    </button>
+                  </section>
                 )}
               </>
             )}
@@ -594,10 +1484,22 @@ export default function App() {
                 stopGermanSpeech();
                 setActiveSpeechId(null);
                 setActiveSession(session);
+                liveLogRef.current = session.executionLog ?? [];
+                setLiveExecutionLog(session.executionLog ?? []);
+                setWorkspaceTab("all");
                 setError(null);
+                setAssessmentNotice(null);
                 window.scrollTo({ top: 0, behavior: "smooth" });
               }}
               onDeleteSession={handleDeleteSession}
+              onJumpToSection={(anchorId) => {
+                if (workspaceTab !== "all") {
+                  setWorkspaceTab("all");
+                }
+                window.setTimeout(() => {
+                  document.getElementById(anchorId)?.scrollIntoView({ behavior: "smooth" });
+                }, 30);
+              }}
             />
           </div>
         </div>
@@ -605,8 +1507,10 @@ export default function App() {
 
       <footer className="border-t border-[#E4E7EC] bg-white mt-12 no-print">
         <div className="max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 py-6 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-[#64748B]">
-          <span>Lesewerk · German–English Bilingual Study Analyzer</span>
-          <span>Supports worksheet images, PDFs, public web URLs, and German study passages</span>
+          <span>Lesewerk · German–English Bilingual Study Agent</span>
+          <span>
+            Creates bilingual study materials, quizzes, exam papers, PDFs &amp; PPTX slide decks
+          </span>
         </div>
       </footer>
     </div>
