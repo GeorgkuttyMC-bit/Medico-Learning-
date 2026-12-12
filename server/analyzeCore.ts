@@ -169,7 +169,7 @@ Given German educational material (one or more worksheet photos, PDF documents, 
    - englishExplanation: clear English equivalent of germanExplanation
    - keyVocabulary: 2 to 4 important terms with article/gender or grammar note
 4. Create 3 to 6 comprehension Q&A pairs in both German and English so students can self-test understanding across the full material.
-5. Create 4 to 6 multiple-choice quiz questions (quizList) directly grounded in the content, vocabulary, and grammar of the material. Each quiz question must have exactly 4 distinct options (with textDe and textEn), a valid zero-based correctIndex (0–3), and a brief bilingual explanation (explanationDe, explanationEn). Vary the position of correctIndex across questions.
+5. Create 4 to 6 multiple-choice quiz questions (quizList) directly grounded in the content, vocabulary, and grammar of the material. Each quiz question must have exactly 4 distinct, concise options (textDe and textEn should be short phrases or brief sentences without revealing whether an option is right or wrong), a valid zero-based correctIndex (0–3), and a brief bilingual explanation (explanationDe, explanationEn). Vary the position of correctIndex across questions.
 If the source contains mixed languages or English instructions around German content, focus the German blocks on the German educational material and ensure both German and English fields are thoroughly completed.`;
 
 const BASE_PROMPT =
