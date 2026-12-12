@@ -1,0 +1,6 @@
+{
+  "name": "Lesewerk",
+  "description": "German-English bilingual educational analyzer that transforms worksheets, PDFs, and web articles into stacked study cards and interactive comprehension Q&A.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
