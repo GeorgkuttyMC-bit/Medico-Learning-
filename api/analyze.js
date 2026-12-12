@@ -1,4 +1,6 @@
-import { GoogleGenAI, Type, type Schema } from "@google/genai";
+import { GoogleGenAI, Type } from "@google/genai";
+
+export const maxDuration = 60;
 
 const MODEL_NAME = "gemini-4-hydrogen";
 const MAX_FILE_BYTES = 15 * 1024 * 1024; // 15 MB per file
@@ -15,14 +17,14 @@ const ALLOWED_MIME_TYPES = new Set([
 ]);
 
 class RequestValidationError extends Error {
-  status = 400;
-  constructor(message: string) {
+  constructor(message) {
     super(message);
     this.name = "RequestValidationError";
+    this.status = 400;
   }
 }
 
-const studyMaterialSchema: Schema = {
+const studyMaterialSchema = {
   type: Type.OBJECT,
   properties: {
     title: {
@@ -168,11 +170,20 @@ If the source contains mixed languages or English instructions around German con
 const BASE_PROMPT =
   "Analyze this German educational content. Break it into logical sections, explain each concept clearly in German, and provide the English translation and English explanation directly beneath each German block. Also extract key vocabulary, generate comprehension Q&A in both German and English, and create a multiple-choice bilingual quiz testing the content.";
 
-function getAiClient(): GoogleGenAI {
+function jsonResponse(body, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: {
+      "Content-Type": "application/json; charset=utf-8",
+    },
+  });
+}
+
+function getAiClient() {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey || apiKey === "MY_GEMINI_API_KEY") {
     throw new Error(
-      "GEMINI_API_KEY is not configured. Add GEMINI_API_KEY in Vercel Environment Variables (or AI Studio Settings > Secrets) and redeploy."
+      "GEMINI_API_KEY is not configured. Add GEMINI_API_KEY in Vercel Environment Variables and redeploy."
     );
   }
   return new GoogleGenAI({
@@ -185,7 +196,7 @@ function getAiClient(): GoogleGenAI {
   });
 }
 
-function isBlockedHostname(hostname: string): boolean {
+function isBlockedHostname(hostname) {
   const normalized = hostname.toLowerCase().replace(/^\[|\]$/g, "");
   if (
     normalized === "localhost" ||
@@ -201,7 +212,8 @@ function isBlockedHostname(hostname: string): boolean {
 
   const ipv4Match = normalized.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
   if (ipv4Match) {
-    const [a, b] = [Number(ipv4Match[1]), Number(ipv4Match[2])];
+    const a = Number(ipv4Match[1]);
+    const b = Number(ipv4Match[2]);
     if (
       a === 0 ||
       a === 10 ||
@@ -226,13 +238,13 @@ function isBlockedHostname(hostname: string): boolean {
   return false;
 }
 
-function validatePublicUrl(rawUrl: string): string {
+function validatePublicUrl(rawUrl) {
   const trimmed = rawUrl.trim();
   if (!trimmed || trimmed.length > 2048) {
     throw new RequestValidationError("Please enter a valid web URL (up to 2,048 characters).");
   }
 
-  let parsed: URL;
+  let parsed;
   try {
     parsed = new URL(trimmed);
   } catch {
@@ -256,7 +268,7 @@ function validatePublicUrl(rawUrl: string): string {
   return parsed.toString();
 }
 
-function parseJsonResponse(rawText: string | undefined): Record<string, unknown> {
+function parseJsonResponse(rawText) {
   if (!rawText || !rawText.trim()) {
     throw new Error("The analyzer returned an empty response. Please try again.");
   }
@@ -267,17 +279,17 @@ function parseJsonResponse(rawText: string | undefined): Record<string, unknown>
     .replace(/\s*```$/i, "")
     .trim();
 
-  return JSON.parse(cleaned) as Record<string, unknown>;
+  return JSON.parse(cleaned);
 }
 
-async function withRetry<T>(fn: () => Promise<T>, maxRetries = 1): Promise<T> {
-  let lastError: unknown;
+async function withRetry(fn, maxRetries = 1) {
+  let lastError;
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
     try {
       return await fn();
-    } catch (error: unknown) {
+    } catch (error) {
       lastError = error;
-      const status = (error as { status?: number })?.status;
+      const status = error && typeof error === "object" ? error.status : undefined;
       const isTransient = status === 503 || status === 500 || status === 502;
       if (!isTransient || attempt === maxRetries) {
         throw error;
@@ -288,14 +300,16 @@ async function withRetry<T>(fn: () => Promise<T>, maxRetries = 1): Promise<T> {
   throw lastError;
 }
 
-function formatApiError(error: unknown): { status: number; message: string } {
+function formatApiError(error) {
   if (error instanceof RequestValidationError) {
     return { status: 400, message: error.message };
   }
 
-  const errObj = error as { status?: number; message?: string };
-  const rawMessage = errObj?.message || "Unexpected error while analyzing content.";
-  const status = errObj?.status;
+  const rawMessage =
+    error && typeof error === "object" && typeof error.message === "string"
+      ? error.message
+      : "Unexpected error while analyzing content.";
+  const status = error && typeof error === "object" ? error.status : undefined;
 
   if (
     status === 403 ||
@@ -306,7 +320,7 @@ function formatApiError(error: unknown): { status: number; message: string } {
     return {
       status: 403,
       message:
-        "Unable to authenticate with Gemini. Verify GEMINI_API_KEY in Vercel Environment Variables (or Settings > Secrets).",
+        "Unable to authenticate with Gemini. Verify GEMINI_API_KEY in Vercel Environment Variables and redeploy.",
     };
   }
 
@@ -331,20 +345,16 @@ function formatApiError(error: unknown): { status: number; message: string } {
   };
 }
 
-export function GET(): Response {
-  return Response.json(
-    { error: "Method not allowed. Send a POST request with FormData." },
-    { status: 405 }
-  );
+export function GET() {
+  return jsonResponse({ error: "Method not allowed. Send a POST request with FormData." }, 405);
 }
 
-export async function POST(request: Request): Promise<Response> {
+export async function POST(request) {
   try {
     const formData = await request.formData();
 
     const rawEntries = [...formData.getAll("files"), formData.get("file")].filter(
-      (entry): entry is File =>
-        Boolean(entry && typeof entry !== "string" && typeof entry.arrayBuffer === "function")
+      (entry) => Boolean(entry && typeof entry !== "string" && typeof entry.arrayBuffer === "function")
     );
 
     const urlValue = formData.get("url");
@@ -386,7 +396,7 @@ export async function POST(request: Request): Promise<Response> {
         );
       }
 
-      const parts: Array<{ text: string } | { inlineData: { data: string; mimeType: string } }> = [
+      const parts = [
         {
           text:
             rawEntries.length > 1
@@ -424,7 +434,7 @@ export async function POST(request: Request): Promise<Response> {
         })
       );
 
-      return Response.json(parseJsonResponse(response.text), { status: 200 });
+      return jsonResponse(parseJsonResponse(response.text), 200);
     }
 
     if (rawUrl) {
@@ -444,9 +454,9 @@ export async function POST(request: Request): Promise<Response> {
           })
         );
 
-        return Response.json(parseJsonResponse(response.text), { status: 200 });
-      } catch (urlStepErr: unknown) {
-        const status = (urlStepErr as { status?: number })?.status;
+        return jsonResponse(parseJsonResponse(response.text), 200);
+      } catch (urlStepErr) {
+        const status = urlStepErr && typeof urlStepErr === "object" ? urlStepErr.status : undefined;
         if (status !== 400) {
           throw urlStepErr;
         }
@@ -480,7 +490,7 @@ export async function POST(request: Request): Promise<Response> {
           })
         );
 
-        return Response.json(parseJsonResponse(structured.text), { status: 200 });
+        return jsonResponse(parseJsonResponse(structured.text), 200);
       }
     }
 
@@ -502,9 +512,9 @@ export async function POST(request: Request): Promise<Response> {
       })
     );
 
-    return Response.json(parseJsonResponse(response.text), { status: 200 });
-  } catch (error: unknown) {
+    return jsonResponse(parseJsonResponse(response.text), 200);
+  } catch (error) {
     const formatted = formatApiError(error);
-    return Response.json({ error: formatted.message }, { status: formatted.status });
+    return jsonResponse({ error: formatted.message }, formatted.status);
   }
 }

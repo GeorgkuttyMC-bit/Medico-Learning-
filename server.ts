@@ -118,9 +118,11 @@ async function createApp() {
     });
   }
 
-  app.listen(PORT, "0.0.0.0", () => {
-    console.log(`Lesewerk server running on http://0.0.0.0:${PORT}`);
-  });
+  if (!process.env.VERCEL) {
+    app.listen(PORT, "0.0.0.0", () => {
+      console.log(`Lesewerk server running on http://0.0.0.0:${PORT}`);
+    });
+  }
 }
 
 createApp();

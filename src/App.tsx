@@ -14,7 +14,7 @@ import {
   type StudyMaterial,
 } from "./types/study";
 import { stopGermanSpeech } from "./utils/speech";
-import { compressImageIfNeeded } from "./utils/imageCompress";
+import { compressImageIfNeeded, prepareFilesForUpload } from "./utils/imageCompress";
 
 const STORAGE_KEY = "lesewerk_recent_sessions_v1";
 const MAX_SAVED_SESSIONS = 12;
@@ -187,7 +187,7 @@ export default function App() {
       );
 
       try {
-        const preparedFiles = await Promise.all(files.map((file) => compressImageIfNeeded(file)));
+        const preparedFiles = await prepareFilesForUpload(files);
         const formData = new FormData();
         preparedFiles.forEach((file) => formData.append("files", file));
 

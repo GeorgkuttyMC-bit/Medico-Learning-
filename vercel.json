@@ -1,7 +1,9 @@
 {
-  "framework": "vite",
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "buildCommand": "npm run build",
+  "outputDirectory": "dist",
   "functions": {
-    "api/analyze.ts": {
+    "api/analyze.js": {
       "maxDuration": 60
     }
   }
