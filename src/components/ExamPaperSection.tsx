@@ -4,39 +4,52 @@ import {
   Download,
   Eye,
   EyeOff,
+  Headphones,
   Loader2,
   Printer,
   RefreshCw,
   Square,
   Volume2,
 } from "lucide-react";
-import type { ExamPaper } from "../types/study";
-import { isSpeechSupported, speakGerman, stopGermanSpeech } from "../utils/speech";
+import type { ExamPaper, ExamQuestion, VoiceOverMode } from "../types/study";
+import {
+  isSpeechSupported,
+  speakGerman,
+  speakSequence,
+  stopSpeech,
+  type VoiceOverSegment,
+} from "../utils/speech";
 
 interface ExamPaperSectionProps {
   examPaper: ExamPaper;
   cefrLevel: string;
+  globalShowMalayalam: boolean;
+  voiceOverEnabled: boolean;
+  voiceOverMode: VoiceOverMode;
   speechRate: number;
   activeSpeechId: string | null;
-  onSpeechStateChange: (id: string | null) => void;
+  onSpeechStateChange: (id: string | null, label?: string | null) => void;
   onRegenerateAssessments?: () => void;
   isRegenerating?: boolean;
   onDownloadExamPdf?: (includeAnswers: boolean) => void;
   onDownloadExamPptx?: (includeAnswers: boolean) => void;
 }
 
-type ExamLanguageView = "bilingual" | "de" | "en";
+type ExamLanguageView = "trilingual" | "de" | "en" | "ml";
 
-const QUESTION_TYPE_LABELS: Record<string, { de: string; en: string }> = {
-  short_answer: { de: "Kurzantwort", en: "Short Answer" },
-  fill_blank: { de: "Lückentext", en: "Fill in the Blank" },
-  true_false: { de: "Richtig / Falsch", en: "True / False" },
-  written_response: { de: "Schriftlicher Ausdruck", en: "Written Response" },
+const QUESTION_TYPE_LABELS: Record<string, { de: string; en: string; ml: string }> = {
+  short_answer: { de: "Kurzantwort", en: "Short Answer", ml: "ഹ്രസ്വ ഉത്തരം" },
+  fill_blank: { de: "Lückentext", en: "Fill in the Blank", ml: "വിട്ടഭാഗം പൂരിപ്പിക്കുക" },
+  true_false: { de: "Richtig / Falsch", en: "True / False", ml: "ശരി / തെറ്റ്" },
+  written_response: { de: "Schriftlicher Ausdruck", en: "Written Response", ml: "വിശദമായ ഉത്തരം" },
 };
 
 export function ExamPaperSection({
   examPaper,
   cefrLevel,
+  globalShowMalayalam,
+  voiceOverEnabled,
+  voiceOverMode,
   speechRate,
   activeSpeechId,
   onSpeechStateChange,
@@ -45,7 +58,7 @@ export function ExamPaperSection({
   onDownloadExamPdf,
   onDownloadExamPptx,
 }: ExamPaperSectionProps) {
-  const [languageView, setLanguageView] = useState<ExamLanguageView>("bilingual");
+  const [languageView, setLanguageView] = useState<ExamLanguageView>("trilingual");
   const [showAllAnswers, setShowAllAnswers] = useState(false);
   const [revealedQuestions, setRevealedQuestions] = useState<Record<string, boolean>>({});
   const [studentAnswers, setStudentAnswers] = useState<Record<string, string>>({});
@@ -54,8 +67,14 @@ export function ExamPaperSection({
 
   if (!examPaper || !examPaper.parts || examPaper.parts.length === 0) return null;
 
-  const showDe = languageView === "bilingual" || languageView === "de";
-  const showEn = languageView === "bilingual" || languageView === "en";
+  const hasMalayalamPaper = Boolean(
+    examPaper.examTitleMl || examPaper.parts.some((p) => p.partTitleMl || p.questions.some((q) => q.promptMl))
+  );
+  const showDe = languageView === "trilingual" || languageView === "de";
+  const showEn = languageView === "trilingual" || languageView === "en";
+  const showMl =
+    hasMalayalamPaper &&
+    ((languageView === "trilingual" && globalShowMalayalam) || languageView === "ml");
 
   const answeredCount = Object.values(studentAnswers).filter((v) => v.trim().length > 0).length;
   const totalQuestions = examPaper.parts.reduce((sum, part) => sum + part.questions.length, 0);
@@ -75,18 +94,73 @@ export function ExamPaperSection({
     }
   };
 
-  const handleToggleSpeech = (id: string, text: string) => {
+  const handleToggleSpeech = (id: string, text: string, label: string) => {
     if (activeSpeechId === id) {
-      stopGermanSpeech();
-      onSpeechStateChange(null);
+      stopSpeech();
+      onSpeechStateChange(null, null);
       return;
     }
     speakGerman(
       text,
       speechRate,
-      () => onSpeechStateChange(id),
-      () => onSpeechStateChange(null)
+      () => onSpeechStateChange(id, label),
+      () => onSpeechStateChange(null, null)
     );
+  };
+
+  const handlePlayExamQuestionVoiceOver = (
+    question: ExamQuestion,
+    qKey: string,
+    labelPrefix: string,
+    includeAnswer: boolean
+  ) => {
+    const voId = `exam-vo-${qKey}`;
+    if (activeSpeechId === voId) {
+      stopSpeech();
+      onSpeechStateChange(null, null);
+      return;
+    }
+
+    const segments: VoiceOverSegment[] = [];
+    if (voiceOverMode === "bilingual" || voiceOverMode === "de") {
+      segments.push({
+        lang: "de",
+        text: question.promptDe,
+        label: `${labelPrefix} · Deutsch`,
+        pauseAfterMs: 360,
+      });
+    }
+    if (voiceOverMode === "bilingual" || voiceOverMode === "en") {
+      segments.push({
+        lang: "en",
+        text: question.promptEn,
+        label: `${labelPrefix} · English`,
+        pauseAfterMs: 420,
+      });
+    }
+    if (includeAnswer) {
+      if (voiceOverMode === "bilingual" || voiceOverMode === "de") {
+        segments.push({
+          lang: "de",
+          text: `Musterlösung: ${question.modelAnswerDe}`,
+          label: `${labelPrefix} · Musterlösung (DE)`,
+          pauseAfterMs: 380,
+        });
+      }
+      if (voiceOverMode === "bilingual" || voiceOverMode === "en") {
+        segments.push({
+          lang: "en",
+          text: `Model answer: ${question.modelAnswerEn}`,
+          label: `${labelPrefix} · Model Answer (EN)`,
+        });
+      }
+    }
+
+    speakSequence(segments, speechRate, {
+      onStart: () => onSpeechStateChange(voId, segments[0]?.label ?? labelPrefix),
+      onSegmentChange: (seg) => onSpeechStateChange(voId, seg.label),
+      onEnd: () => onSpeechStateChange(null, null),
+    });
   };
 
   return (
@@ -179,31 +253,37 @@ export function ExamPaperSection({
 
         {/* Language View Switcher + Written Progress */}
         <div className="flex flex-wrap items-center justify-between gap-3 no-print">
-          <div
-            role="group"
-            aria-label="Exam paper language view"
-            className="inline-flex items-center gap-1 p-1 bg-[#F1F5F9] rounded-lg"
-          >
-            {(
-              [
-                { id: "bilingual", label: "Bilingual (DE + EN)" },
-                { id: "de", label: "Deutsch Only" },
-                { id: "en", label: "English Only" },
-              ] as const
-            ).map((opt) => (
-              <button
-                key={opt.id}
-                type="button"
-                onClick={() => setLanguageView(opt.id)}
-                className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
-                  languageView === opt.id
-                    ? "bg-white text-[#0F172A] shadow-xs"
-                    : "text-[#475569] hover:text-[#0F172A]"
-                }`}
-              >
-                {opt.label}
-              </button>
-            ))}
+          <div className="overflow-x-auto max-w-full">
+            <div
+              role="group"
+              aria-label="Exam paper language view"
+              className="inline-flex items-center gap-1 p-1 bg-[#F1F5F9] rounded-lg"
+            >
+              {(
+                [
+                  {
+                    id: "trilingual",
+                    label: hasMalayalamPaper ? "All (DE · EN · ML)" : "Bilingual (DE + EN)",
+                  },
+                  { id: "de", label: "Deutsch" },
+                  { id: "en", label: "English" },
+                  ...(hasMalayalamPaper ? ([{ id: "ml", label: "മലയാളം" }] as const) : []),
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setLanguageView(opt.id)}
+                  className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                    languageView === opt.id
+                      ? "bg-white text-[#0F172A] shadow-xs"
+                      : "text-[#475569] hover:text-[#0F172A]"
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
           </div>
 
           <div className="flex items-center gap-3 text-xs text-[#64748B] font-mono tabular-nums">
@@ -279,14 +359,38 @@ export function ExamPaperSection({
                 </p>
               </div>
             )}
+
+            {showMl && (examPaper.examTitleMl || examPaper.instructionsMl) && (
+              <>
+                {(showDe || showEn) && <div className="border-t border-[#E4E7EC]" />}
+                <div className="space-y-1.5">
+                  <p className="text-[11px] font-mono uppercase tracking-wider text-[#64748B]">
+                    മലയാളം · Malayalam
+                  </p>
+                  {examPaper.examTitleMl && (
+                    <h3
+                      lang="ml"
+                      className="font-malayalam text-base sm:text-lg font-semibold text-[#1E293B]"
+                    >
+                      {examPaper.examTitleMl}
+                    </h3>
+                  )}
+                  {examPaper.instructionsMl && (
+                    <p lang="ml" className="font-malayalam text-sm text-[#475569]">
+                      {examPaper.instructionsMl}
+                    </p>
+                  )}
+                </div>
+              </>
+            )}
           </div>
         </div>
 
         {/* Examination Parts */}
         <div className="divide-y divide-[#E4E7EC]">
           {examPaper.parts.map((part, pIdx) => (
-            <div key={`exam-part-${pIdx}`} className="p-6 sm:p-8 space-y-6">
-              {/* Part Header (Explicit DE + EN sections) */}
+            <div key={`exam-part-${pIdx}`} className="p-5 sm:p-8 space-y-6">
+              {/* Part Header (DE + EN + ML sections) */}
               <div className="space-y-3 pb-4 border-b border-[#F1F5F9]">
                 <div className="flex items-center justify-between gap-4 text-xs font-mono tabular-nums">
                   <span className="font-medium text-[#1D4ED8]">
@@ -319,6 +423,27 @@ export function ExamPaperSection({
                       </p>
                     </div>
                   )}
+
+                  {showMl && (part.partTitleMl || part.instructionsMl) && (
+                    <>
+                      {(showDe || showEn) && <div className="border-t border-[#F1F5F9]" />}
+                      <div className="space-y-1">
+                        {part.partTitleMl && (
+                          <h4
+                            lang="ml"
+                            className="font-malayalam text-sm font-semibold text-[#334155]"
+                          >
+                            {part.partTitleMl}
+                          </h4>
+                        )}
+                        {part.instructionsMl && (
+                          <p lang="ml" className="font-malayalam text-sm text-[#64748B]">
+                            {part.instructionsMl}
+                          </p>
+                        )}
+                      </div>
+                    </>
+                  )}
                 </div>
               </div>
 
@@ -330,14 +455,16 @@ export function ExamPaperSection({
                   const typeLabel = QUESTION_TYPE_LABELS[question.questionType] ?? {
                     de: "Aufgabe",
                     en: "Question",
+                    ml: "ചോദ്യം",
                   };
                   const speechId = `exam-q-${qKey}`;
+                  const voId = `exam-vo-${qKey}`;
                   const isWrittenResponse = question.questionType === "written_response";
 
                   return (
                     <li
                       key={qKey}
-                      className="rounded-lg border border-[#E4E7EC] bg-[#FAFBFD]/60 p-5 space-y-4"
+                      className="rounded-lg border border-[#E4E7EC] bg-[#FAFBFD]/60 p-4 sm:p-5 space-y-4"
                     >
                       {/* Question Meta Row */}
                       <div className="flex items-start justify-between gap-3">
@@ -351,6 +478,8 @@ export function ExamPaperSection({
                               ? `${typeLabel.de} / ${typeLabel.en}`
                               : showDe
                               ? typeLabel.de
+                              : showMl && !showEn
+                              ? typeLabel.ml
                               : typeLabel.en}
                           </span>
                           <span aria-hidden="true">·</span>
@@ -359,31 +488,67 @@ export function ExamPaperSection({
                           </span>
                         </div>
 
-                        {speechAvailable && showDe && (
-                          <button
-                            type="button"
-                            onClick={() => handleToggleSpeech(speechId, question.promptDe)}
-                            aria-label={`Listen to German exam question ${pIdx + 1}.${qIdx + 1}`}
-                            className={`p-1.5 rounded-md border transition-colors shrink-0 cursor-pointer no-print ${
-                              activeSpeechId === speechId
-                                ? "bg-[#EFF6FF] text-[#1D4ED8] border-[#BFDBFE]"
-                                : "bg-white text-[#64748B] border-[#E4E7EC] hover:text-[#0F172A]"
-                            }`}
-                          >
-                            {activeSpeechId === speechId ? (
-                              <Square className="w-3.5 h-3.5 fill-current" />
-                            ) : (
-                              <Volume2 className="w-3.5 h-3.5" />
+                        {speechAvailable && (
+                          <div className="flex items-center gap-1.5 shrink-0 no-print">
+                            {voiceOverEnabled && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handlePlayExamQuestionVoiceOver(
+                                    question,
+                                    qKey,
+                                    `Exam Q${pIdx + 1}.${qIdx + 1}`,
+                                    isAnswerVisible
+                                  )
+                                }
+                                aria-label={`Voice-over exam question ${pIdx + 1}.${qIdx + 1}`}
+                                className={`p-1.5 rounded-md border transition-colors cursor-pointer ${
+                                  activeSpeechId === voId
+                                    ? "bg-[#1D4ED8] text-white border-[#1D4ED8]"
+                                    : "bg-[#EFF6FF] text-[#1D4ED8] border-[#BFDBFE] hover:bg-[#DBEAFE]"
+                                }`}
+                              >
+                                {activeSpeechId === voId ? (
+                                  <Square className="w-3.5 h-3.5 fill-current" />
+                                ) : (
+                                  <Headphones className="w-3.5 h-3.5" />
+                                )}
+                              </button>
                             )}
-                          </button>
+
+                            {showDe && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleToggleSpeech(
+                                    speechId,
+                                    question.promptDe,
+                                    `Exam Q${pIdx + 1}.${qIdx + 1} · Deutsch`
+                                  )
+                                }
+                                aria-label={`Listen to German exam question ${pIdx + 1}.${qIdx + 1}`}
+                                className={`p-1.5 rounded-md border transition-colors cursor-pointer ${
+                                  activeSpeechId === speechId
+                                    ? "bg-[#EFF6FF] text-[#1D4ED8] border-[#BFDBFE]"
+                                    : "bg-white text-[#64748B] border-[#E4E7EC] hover:text-[#0F172A]"
+                                }`}
+                              >
+                                {activeSpeechId === speechId ? (
+                                  <Square className="w-3.5 h-3.5 fill-current" />
+                                ) : (
+                                  <Volume2 className="w-3.5 h-3.5" />
+                                )}
+                              </button>
+                            )}
+                          </div>
                         )}
                       </div>
 
-                      {/* Stacked German & English Prompt */}
+                      {/* Stacked German, English & Malayalam Prompt */}
                       <div className="space-y-3">
                         {showDe && (
                           <div className="space-y-1">
-                            {showEn && (
+                            {(showEn || showMl) && (
                               <span className="block text-[11px] font-mono uppercase tracking-wider text-[#1D4ED8]">
                                 Deutsch
                               </span>
@@ -401,7 +566,7 @@ export function ExamPaperSection({
 
                         {showEn && (
                           <div className="space-y-1">
-                            {showDe && (
+                            {(showDe || showMl) && (
                               <span className="block text-[11px] font-mono uppercase tracking-wider text-[#64748B]">
                                 English
                               </span>
@@ -410,6 +575,22 @@ export function ExamPaperSection({
                               {question.promptEn}
                             </p>
                           </div>
+                        )}
+
+                        {showMl && question.promptMl && (
+                          <>
+                            {(showDe || showEn) && <div className="border-t border-[#E4E7EC]/80" />}
+                            <div className="space-y-1">
+                              {(showDe || showEn) && (
+                                <span className="block text-[11px] font-mono uppercase tracking-wider text-[#64748B]">
+                                  മലയാളം
+                                </span>
+                              )}
+                              <p lang="ml" className="font-malayalam text-sm text-[#475569]">
+                                {question.promptMl}
+                              </p>
+                            </div>
+                          </>
                         )}
                       </div>
 
@@ -445,7 +626,11 @@ export function ExamPaperSection({
                           className="inline-flex items-center gap-1.5 text-xs font-medium text-[#1D4ED8] hover:text-[#1E40AF] underline underline-offset-4 cursor-pointer"
                         >
                           <CheckSquare className="w-3.5 h-3.5" aria-hidden="true" />
-                          {isAnswerVisible ? "Hide Model Answer" : "Check Model Answer (DE + EN)"}
+                          {isAnswerVisible
+                            ? "Hide Model Answer"
+                            : showMl
+                            ? "Check Model Answer (DE · EN · ML)"
+                            : "Check Model Answer (DE + EN)"}
                         </button>
                       </div>
 
@@ -476,6 +661,20 @@ export function ExamPaperSection({
                                 {question.modelAnswerEn}
                               </p>
                             </div>
+                          )}
+
+                          {showMl && question.modelAnswerMl && (
+                            <>
+                              {(showDe || showEn) && <div className="border-t border-[#F1F5F9]" />}
+                              <div className="space-y-1">
+                                <span className="block text-[11px] font-mono uppercase tracking-wider text-[#475569]">
+                                  മാതൃകാ ഉത്തരം (Malayalam)
+                                </span>
+                                <p lang="ml" className="font-malayalam text-sm text-[#475569]">
+                                  {question.modelAnswerMl}
+                                </p>
+                              </div>
+                            </>
                           )}
                         </div>
                       )}

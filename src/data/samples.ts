@@ -67,6 +67,9 @@ export function formatStudyMaterialAsMarkdown(material: StudyMaterial): string {
   if (material.summaryEn) {
     lines.push(`**Overview (EN):** ${material.summaryEn}`);
   }
+  if (material.summaryMl) {
+    lines.push(`**സംഗ്രഹം (ML):** ${material.summaryMl}`);
+  }
   lines.push("");
   lines.push("## Study Sections");
   lines.push("");
@@ -82,11 +85,21 @@ export function formatStudyMaterialAsMarkdown(material: StudyMaterial): string {
     lines.push(`**English Translation:** ${sec.englishTranslation}`);
     lines.push("");
     lines.push(`**Meaning & Context (EN):** ${sec.englishExplanation}`);
+    if (sec.malayalamTranslation || sec.malayalamExplanation) {
+      lines.push("");
+      if (sec.malayalamTranslation) {
+        lines.push(`**മലയാളം പരിഭാഷ (ML):** ${sec.malayalamTranslation}`);
+      }
+      if (sec.malayalamExplanation) {
+        lines.push(`**മലയാളം വിശദീകരണം (ML):** ${sec.malayalamExplanation}`);
+      }
+    }
     if (sec.keyVocabulary && sec.keyVocabulary.length > 0) {
       lines.push("");
       lines.push("**Key Vocabulary:**");
       sec.keyVocabulary.forEach((v) => {
-        lines.push(`- **${v.termDe}** — ${v.termEn} (${v.note})`);
+        const mlPart = v.termMl ? ` · ${v.termMl}` : "";
+        lines.push(`- **${v.termDe}** — ${v.termEn}${mlPart} (${v.note})`);
       });
     }
     lines.push("");
@@ -97,8 +110,10 @@ export function formatStudyMaterialAsMarkdown(material: StudyMaterial): string {
   material.qaList.forEach((qa, idx) => {
     lines.push(`**Q${idx + 1} (DE):** ${qa.questionDe}`);
     lines.push(`*Q${idx + 1} (EN):* ${qa.questionEn}`);
+    if (qa.questionMl) lines.push(`*Q${idx + 1} (ML):* ${qa.questionMl}`);
     lines.push(`- **Antwort (DE):** ${qa.answerDe}`);
     lines.push(`- **Answer (EN):** ${qa.answerEn}`);
+    if (qa.answerMl) lines.push(`- **ഉത്തരം (ML):** ${qa.answerMl}`);
     lines.push("");
   });
 
@@ -109,12 +124,15 @@ export function formatStudyMaterialAsMarkdown(material: StudyMaterial): string {
     material.quizList.forEach((quiz, idx) => {
       lines.push(`**Quiz ${idx + 1} (DE):** ${quiz.questionDe}`);
       lines.push(`*Quiz ${idx + 1} (EN):* ${quiz.questionEn}`);
+      if (quiz.questionMl) lines.push(`*Quiz ${idx + 1} (ML):* ${quiz.questionMl}`);
       quiz.options.forEach((opt, oIdx) => {
         const mark = oIdx === quiz.correctIndex ? " [Correct]" : "";
-        lines.push(`- ${letters[oIdx] ?? oIdx + 1}) ${opt.textDe} — ${opt.textEn}${mark}`);
+        const mlOpt = opt.textMl ? ` · ${opt.textMl}` : "";
+        lines.push(`- ${letters[oIdx] ?? oIdx + 1}) ${opt.textDe} — ${opt.textEn}${mlOpt}${mark}`);
       });
       lines.push(`- **Erklärung (DE):** ${quiz.explanationDe}`);
       lines.push(`- **Explanation (EN):** ${quiz.explanationEn}`);
+      if (quiz.explanationMl) lines.push(`- **വിശദീകരണം (ML):** ${quiz.explanationMl}`);
       lines.push("");
     });
   }
@@ -125,23 +143,31 @@ export function formatStudyMaterialAsMarkdown(material: StudyMaterial): string {
     lines.push("");
     lines.push(`### ${exam.examTitleDe}`);
     lines.push(`*${exam.examTitleEn}*`);
+    if (exam.examTitleMl) lines.push(`*${exam.examTitleMl}*`);
     lines.push(`Duration: ${exam.durationMinutes} min · Total Marks: ${exam.totalMarks}`);
     lines.push("");
     lines.push(`**Hinweise (DE):** ${exam.instructionsDe}`);
     lines.push(`**Instructions (EN):** ${exam.instructionsEn}`);
+    if (exam.instructionsMl) lines.push(`**നിർദ്ദേശങ്ങൾ (ML):** ${exam.instructionsMl}`);
     lines.push("");
 
     exam.parts.forEach((part, pIdx) => {
-      lines.push(`### Teil ${pIdx + 1}: ${part.partTitleDe} / Part ${pIdx + 1}: ${part.partTitleEn} (${part.marks} marks)`);
+      lines.push(
+        `### Teil ${pIdx + 1}: ${part.partTitleDe} / Part ${pIdx + 1}: ${part.partTitleEn} (${part.marks} marks)`
+      );
+      if (part.partTitleMl) lines.push(`*${part.partTitleMl}*`);
       lines.push(`- **DE:** ${part.instructionsDe}`);
       lines.push(`- **EN:** ${part.instructionsEn}`);
+      if (part.instructionsMl) lines.push(`- **ML:** ${part.instructionsMl}`);
       lines.push("");
 
       part.questions.forEach((q, qIdx) => {
         lines.push(`**Q${pIdx + 1}.${qIdx + 1} (${q.marks} marks) — DE:** ${q.promptDe}`);
         lines.push(`*Q${pIdx + 1}.${qIdx + 1} — EN:* ${q.promptEn}`);
+        if (q.promptMl) lines.push(`*Q${pIdx + 1}.${qIdx + 1} — ML:* ${q.promptMl}`);
         lines.push(`- **Musterlösung (DE):** ${q.modelAnswerDe}`);
         lines.push(`- **Model Answer (EN):** ${q.modelAnswerEn}`);
+        if (q.modelAnswerMl) lines.push(`- **മാതൃകാ ഉത്തരം (ML):** ${q.modelAnswerMl}`);
         lines.push("");
       });
     });

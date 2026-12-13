@@ -16,6 +16,11 @@
     font-family: var(--font-serif);
     text-wrap: balance;
   }
+
+  .font-malayalam {
+    font-family: "Noto Sans Malayalam", "Plus Jakarta Sans", sans-serif;
+    line-height: 1.78;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -18,6 +18,7 @@ import { QuizSection } from "./components/QuizSection";
 import { ExamPaperSection } from "./components/ExamPaperSection";
 import { AgentExecutionPanel } from "./components/AgentExecutionPanel";
 import { DownloadCenterCard } from "./components/DownloadCenterCard";
+import { VoiceOverBar } from "./components/VoiceOverBar";
 import { StudySidebar } from "./components/StudySidebar";
 import { formatStudyMaterialAsMarkdown } from "./data/samples";
 import {
@@ -34,8 +35,9 @@ import {
   type StudyMaterial,
   type StudyQA,
   type StudyQuizQuestion,
+  type VoiceOverMode,
 } from "./types/study";
-import { stopGermanSpeech } from "./utils/speech";
+import { stopSpeech } from "./utils/speech";
 import { compressImageIfNeeded, prepareFilesForUpload } from "./utils/imageCompress";
 import { exportStudyMaterialToPdf } from "./utils/pdfExport";
 import { exportStudyMaterialToPptx } from "./utils/pptxExport";
@@ -113,6 +115,9 @@ function mergeChunkMaterials(chunks: StudyMaterial[], totalFiles: number): Study
   const summaryEnParts = chunks
     .map((c) => c.summaryEn?.trim())
     .filter((s): s is string => Boolean(s));
+  const summaryMlParts = chunks
+    .map((c) => c.summaryMl?.trim())
+    .filter((s): s is string => Boolean(s));
 
   const primaryTitle = chunks[0].title?.trim() || `Combined Study Pack (${totalFiles} Documents)`;
 
@@ -121,6 +126,7 @@ function mergeChunkMaterials(chunks: StudyMaterial[], totalFiles: number): Study
     cefrLevel: bestCefr,
     summaryDe: summaryDeParts.slice(0, 2).join(" "),
     summaryEn: summaryEnParts.slice(0, 2).join(" "),
+    summaryMl: summaryMlParts.length > 0 ? summaryMlParts.slice(0, 2).join(" ") : undefined,
     sections: allSections,
     qaList: mergedQa,
     _meta: chunks[chunks.length - 1]._meta,
@@ -180,10 +186,36 @@ export default function App() {
   const [assessmentNotice, setAssessmentNotice] = useState<string | null>(null);
 
   const [showEnglish, setShowEnglish] = useState(true);
+  const [showMalayalam, setShowMalayalam] = useState(true);
   const [showExplanations, setShowExplanations] = useState(true);
+  const [voiceOverEnabled, setVoiceOverEnabled] = useState(true);
+  const [voiceOverMode, setVoiceOverMode] = useState<VoiceOverMode>("bilingual");
   const [speechRate, setSpeechRate] = useState(1.0);
   const [activeSpeechId, setActiveSpeechId] = useState<string | null>(null);
+  const [nowPlayingLabel, setNowPlayingLabel] = useState<string | null>(null);
   const [copiedMarkdown, setCopiedMarkdown] = useState(false);
+
+  const handleSpeechStateChange = (id: string | null, label?: string | null) => {
+    setActiveSpeechId(id);
+    setNowPlayingLabel(id ? (label ?? null) : null);
+  };
+
+  const handleToggleVoiceOver = (enabled: boolean) => {
+    if (!enabled) {
+      stopSpeech();
+      handleSpeechStateChange(null, null);
+    }
+    setVoiceOverEnabled(enabled);
+  };
+
+  const syncVoiceOverFromDeliverables = (deliverables: AgentDeliverables) => {
+    if (typeof deliverables.voiceOverEnabled === "boolean") {
+      setVoiceOverEnabled(deliverables.voiceOverEnabled);
+    }
+    if (deliverables.voiceOverMode) {
+      setVoiceOverMode(deliverables.voiceOverMode);
+    }
+  };
 
   useEffect(() => {
     try {
@@ -194,7 +226,7 @@ export default function App() {
   }, [recentSessions]);
 
   useEffect(() => {
-    return () => stopGermanSpeech();
+    return () => stopSpeech();
   }, []);
 
   // Execution Log helpers (mirrors state into ref so completed runs persist cleanly onto sessions)
@@ -408,6 +440,7 @@ export default function App() {
         cefrLevel: material.cefrLevel,
         summaryDe: material.summaryDe,
         summaryEn: material.summaryEn,
+        summaryMl: material.summaryMl,
         sections: material.sections,
         qaCount: material.qaList.length,
         quizCount: material.quizList?.length ?? 0,
@@ -437,14 +470,14 @@ export default function App() {
 
     // Agent 2: Quiz & Exam Paper Agent
     if (deliverables.quizzes || deliverables.examPaper) {
-      setAnalysisStatus("Agent 2: Authoring bilingual quiz & exam paper...");
+      setAnalysisStatus("Agent 2: Authoring trilingual quiz & exam paper (DE · EN · ML)...");
       const step2 = pushExecutionStep({
         agentName: "Quiz & Exam Agent",
         modelOrEngine: pendingModel,
-        action: "Author bilingual MCQs & 3-part mock exam paper",
+        action: "Author DE · EN · ML quizzes & 3-part mock exam paper",
         status: "running",
         summary:
-          "Drafting German & English quiz items and a structured examination paper with marking scheme...",
+          "Drafting German, English & Malayalam quiz items and a structured exam paper with marking scheme...",
       });
 
       try {
@@ -463,10 +496,10 @@ export default function App() {
           status: "completed",
           modelOrEngine: formatUsedModelLabel(assessments._meta, modelPref),
           durationMs: Date.now() - step2.startedAt,
-          summary: `Authored ${assessments.quizList.length} bilingual quiz questions and a ${assessments.examPaper.totalMarks}-mark exam paper (${assessments.examPaper.parts.length} parts).`,
+          summary: `Authored ${assessments.quizList.length} trilingual quiz questions and a ${assessments.examPaper.totalMarks}-mark exam paper (${assessments.examPaper.parts.length} parts).`,
           details: [
             `Model Used: ${assessments._meta?.modelUsed || "Free Gemini Pool"}`,
-            `Quiz: ${assessments.quizList.length} multiple-choice questions (DE + EN)`,
+            `Quiz: ${assessments.quizList.length} multiple-choice questions (DE + EN + ML)`,
             `Exam Title (DE): ${assessments.examPaper.examTitleDe}`,
             `Exam Title (EN): ${assessments.examPaper.examTitleEn}`,
             `Structure: ${assessments.examPaper.parts.length} parts · ${assessments.examPaper.durationMinutes} min · ${assessments.examPaper.totalMarks} marks`,
@@ -566,14 +599,14 @@ export default function App() {
     }
     formData.append("modelPreference", modelPref);
 
-    // Agent 1: Extraction & Bilingual Study Materials Agent
-    setAnalysisStatus("Agent 1: Extracting German & English study materials...");
+    // Agent 1: Extraction & Trilingual Study Materials Agent
+    setAnalysisStatus("Agent 1: Extracting German, English & Malayalam study materials...");
     const step1 = pushExecutionStep({
       agentName: "Study Material Agent",
       modelOrEngine: formatPendingModelLabel(modelPref),
-      action: "Extract & structure bilingual study sheets",
+      action: "Extract & structure DE · EN · ML study sheets",
       status: "running",
-      summary: `Reading ${sourceLabel} and authoring paired German + English study sections and Q&A...`,
+      summary: `Reading ${sourceLabel} and authoring German, English & Malayalam study cards and Q&A...`,
     });
 
     let baseMaterial: StudyMaterial;
@@ -583,15 +616,15 @@ export default function App() {
         status: "completed",
         modelOrEngine: formatUsedModelLabel(baseMaterial._meta, modelPref),
         durationMs: Date.now() - step1.startedAt,
-        summary: `Created ${baseMaterial.sections.length} bilingual study sections (CEFR ${baseMaterial.cefrLevel}) and ${baseMaterial.qaList.length} Q&A pairs.`,
+        summary: `Created ${baseMaterial.sections.length} trilingual study sections (CEFR ${baseMaterial.cefrLevel}) and ${baseMaterial.qaList.length} Q&A pairs.`,
         details: [
           `Model Used: ${baseMaterial._meta?.modelUsed || "Free Gemini Pool"}${
             baseMaterial._meta?.fallbackUsed ? " (Auto-failover)" : ""
           }`,
           `Title: ${baseMaterial.title}`,
           `Detected Level: CEFR ${baseMaterial.cefrLevel}`,
-          `Study Sections: ${baseMaterial.sections.length} paired DE + EN cards`,
-          `Comprehension Q&A: ${baseMaterial.qaList.length} bilingual items`,
+          `Study Sections: ${baseMaterial.sections.length} paired DE + EN + ML cards`,
+          `Comprehension Q&A: ${baseMaterial.qaList.length} trilingual items`,
         ],
       });
     } catch (err: unknown) {
@@ -614,8 +647,9 @@ export default function App() {
     sourceLabel: string,
     sourceUrl?: string
   ) => {
-    stopGermanSpeech();
-    setActiveSpeechId(null);
+    stopSpeech();
+    handleSpeechStateChange(null, null);
+    syncVoiceOverFromDeliverables(deliverables);
     setError(null);
     setAssessmentNotice(null);
     resetExecutionLog();
@@ -652,11 +686,12 @@ export default function App() {
 
     const modelPref = deliverables.modelPreference || "auto";
     lastModelPrefRef.current = modelPref;
+    syncVoiceOverFromDeliverables(deliverables);
     lastSubmissionRef.current = () => void handleAnalyzeFiles(files, mode, deliverables);
 
     if (files.length === 1 || mode === "combined") {
-      stopGermanSpeech();
-      setActiveSpeechId(null);
+      stopSpeech();
+      handleSpeechStateChange(null, null);
       setError(null);
       setAssessmentNotice(null);
       resetExecutionLog();
@@ -798,8 +833,8 @@ export default function App() {
     }
 
     // Separate Study Sheets mode: run agent on each file sequentially
-    stopGermanSpeech();
-    setActiveSpeechId(null);
+    stopSpeech();
+    handleSpeechStateChange(null, null);
     setError(null);
     setAssessmentNotice(null);
     resetExecutionLog();
@@ -881,8 +916,8 @@ export default function App() {
 
   const handleRegenerateAssessments = async () => {
     if (!activeSession || isGeneratingAssessments) return;
-    stopGermanSpeech();
-    setActiveSpeechId(null);
+    stopSpeech();
+    handleSpeechStateChange(null, null);
     setAssessmentNotice(null);
     setError(null);
     setIsGeneratingAssessments(true);
@@ -1142,8 +1177,8 @@ export default function App() {
   };
 
   const handleNewAnalysis = () => {
-    stopGermanSpeech();
-    setActiveSpeechId(null);
+    stopSpeech();
+    handleSpeechStateChange(null, null);
     setActiveSession(null);
     setWorkspaceTab("all");
     setError(null);
@@ -1246,15 +1281,15 @@ export default function App() {
               <>
                 <div className="space-y-3 max-w-2xl">
                   <p className="text-xs font-medium text-[#1D4ED8] tracking-wide">
-                    German–English Bilingual Study Agent
+                    German · English · Malayalam Study Agent
                   </p>
                   <h1 className="text-3xl sm:text-4xl lg:text-[2.65rem] font-semibold tracking-tight text-[#0F172A] leading-[1.15]">
-                    Turn German worksheets and articles into study sheets, quizzes, and exam papers
+                    Turn German worksheets and articles into trilingual study sheets, quizzes, and exam papers
                   </h1>
                   <p className="text-base text-[#475569] leading-relaxed">
-                    Upload textbook photos or PDFs, paste a link, or drop in German text. Watch the
-                    free Gemini study agents execute step by step and download everything in PDF or
-                    PowerPoint (PPTX) format.
+                    Upload textbook photos or PDFs, paste a link, or drop in German text. Get
+                    German, English &amp; Malayalam explanations, optional German &amp; English
+                    voice-over tutoring for content and Q&amp;A, and PDF or PowerPoint downloads.
                   </p>
                 </div>
 
@@ -1466,8 +1501,10 @@ export default function App() {
                       </p>
                     )}
 
-                    {(activeMaterial.summaryDe || activeMaterial.summaryEn) && (
-                      <div className="pt-3 border-t border-[#F1F5F9] space-y-2">
+                    {(activeMaterial.summaryDe ||
+                      activeMaterial.summaryEn ||
+                      activeMaterial.summaryMl) && (
+                      <div className="pt-3 border-t border-[#F1F5F9] space-y-2.5">
                         {activeMaterial.summaryDe && (
                           <p lang="de" className="text-[15px] text-[#1E293B] leading-relaxed">
                             {activeMaterial.summaryDe}
@@ -1478,9 +1515,31 @@ export default function App() {
                             {activeMaterial.summaryEn}
                           </p>
                         )}
+                        {showMalayalam && activeMaterial.summaryMl && (
+                          <p
+                            lang="ml"
+                            className="font-malayalam text-sm text-[#334155] leading-relaxed"
+                          >
+                            {activeMaterial.summaryMl}
+                          </p>
+                        )}
                       </div>
                     )}
                   </div>
+
+                  {/* Selectable German & English Voice-Over Tutor */}
+                  <VoiceOverBar
+                    material={activeMaterial}
+                    enabled={voiceOverEnabled}
+                    onToggleEnabled={handleToggleVoiceOver}
+                    mode={voiceOverMode}
+                    onChangeMode={setVoiceOverMode}
+                    speechRate={speechRate}
+                    onChangeSpeechRate={setSpeechRate}
+                    activeSpeechId={activeSpeechId}
+                    nowPlayingLabel={nowPlayingLabel}
+                    onSpeechStateChange={handleSpeechStateChange}
+                  />
 
                   {/* PDF & PowerPoint (PPTX) Agent Download Center */}
                   <DownloadCenterCard
@@ -1575,11 +1634,11 @@ export default function App() {
                   </div>
                 </section>
 
-                {/* Stacked Bilingual Study Cards */}
+                {/* Stacked Trilingual Study Cards (DE · EN · ML) */}
                 {showStudySection && (
                   <section
                     id="study-cards"
-                    aria-label="Bilingual study sections"
+                    aria-label="Trilingual study sections"
                     className="space-y-6 scroll-mt-24"
                   >
                     {activeMaterial.sections.map((section, idx) => (
@@ -1588,36 +1647,45 @@ export default function App() {
                         section={section}
                         index={idx}
                         globalShowEnglish={showEnglish}
+                        globalShowMalayalam={showMalayalam}
                         showExplanations={showExplanations}
+                        voiceOverEnabled={voiceOverEnabled}
+                        voiceOverMode={voiceOverMode}
                         speechRate={speechRate}
                         activeSpeechId={activeSpeechId}
-                        onSpeechStateChange={setActiveSpeechId}
+                        onSpeechStateChange={handleSpeechStateChange}
                       />
                     ))}
                   </section>
                 )}
 
-                {/* Interactive Bilingual Q&A Accordion */}
+                {/* Interactive Trilingual Q&A Accordion */}
                 {showQaSection && (
                   <QAAccordion
                     key={`qa-${activeSession?.id}`}
                     qaList={activeMaterial.qaList}
                     globalShowEnglish={showEnglish}
+                    globalShowMalayalam={showMalayalam}
+                    voiceOverEnabled={voiceOverEnabled}
+                    voiceOverMode={voiceOverMode}
                     speechRate={speechRate}
                     activeSpeechId={activeSpeechId}
-                    onSpeechStateChange={setActiveSpeechId}
+                    onSpeechStateChange={handleSpeechStateChange}
                   />
                 )}
 
-                {/* Content-Based Bilingual Multiple-Choice Quiz */}
+                {/* Content-Based Trilingual Multiple-Choice Quiz */}
                 {showQuizSection && hasQuiz && activeMaterial.quizList && (
                   <QuizSection
                     key={`quiz-${activeSession?.id}-${activeMaterial.quizList[0]?.questionDe.slice(0, 16)}`}
                     quizList={activeMaterial.quizList}
                     globalShowEnglish={showEnglish}
+                    globalShowMalayalam={showMalayalam}
+                    voiceOverEnabled={voiceOverEnabled}
+                    voiceOverMode={voiceOverMode}
                     speechRate={speechRate}
                     activeSpeechId={activeSpeechId}
-                    onSpeechStateChange={setActiveSpeechId}
+                    onSpeechStateChange={handleSpeechStateChange}
                     onRegenerateAssessments={() => void handleRegenerateAssessments()}
                     isRegenerating={isGeneratingAssessments}
                   />
@@ -1629,7 +1697,7 @@ export default function App() {
                       No Quiz Generated Yet for This Sheet
                     </h2>
                     <p className="text-sm text-[#64748B] max-w-md mx-auto">
-                      Ask the study agent to create a bilingual German &amp; English quiz and mock
+                      Ask the study agent to create a German, English &amp; Malayalam quiz and mock
                       exam paper based on these study sections.
                     </p>
                     <button
@@ -1646,22 +1714,25 @@ export default function App() {
                       ) : (
                         <>
                           <RefreshCw className="w-4 h-4" aria-hidden="true" />
-                          Generate Bilingual Quiz &amp; Exam Paper
+                          Generate Quiz &amp; Exam Paper
                         </>
                       )}
                     </button>
                   </section>
                 )}
 
-                {/* Bilingual German & English Exam Question Paper */}
+                {/* Trilingual German, English & Malayalam Exam Question Paper */}
                 {showExamSection && hasExamPaper && activeMaterial.examPaper && (
                   <ExamPaperSection
                     key={`exam-${activeSession?.id}-${activeMaterial.examPaper.examTitleDe.slice(0, 16)}`}
                     examPaper={activeMaterial.examPaper}
                     cefrLevel={activeMaterial.cefrLevel}
+                    globalShowMalayalam={showMalayalam}
+                    voiceOverEnabled={voiceOverEnabled}
+                    voiceOverMode={voiceOverMode}
                     speechRate={speechRate}
                     activeSpeechId={activeSpeechId}
-                    onSpeechStateChange={setActiveSpeechId}
+                    onSpeechStateChange={handleSpeechStateChange}
                     onRegenerateAssessments={() => void handleRegenerateAssessments()}
                     isRegenerating={isGeneratingAssessments}
                     onDownloadExamPdf={(includeAns) => handleDownloadPdf("exam", includeAns)}
@@ -1712,13 +1783,17 @@ export default function App() {
               recentSessions={recentSessions}
               showEnglish={showEnglish}
               onToggleEnglish={setShowEnglish}
+              showMalayalam={showMalayalam}
+              onToggleMalayalam={setShowMalayalam}
               showExplanations={showExplanations}
               onToggleExplanations={setShowExplanations}
+              voiceOverEnabled={voiceOverEnabled}
+              onToggleVoiceOver={handleToggleVoiceOver}
               speechRate={speechRate}
               onChangeSpeechRate={setSpeechRate}
               onSelectSession={(session) => {
-                stopGermanSpeech();
-                setActiveSpeechId(null);
+                stopSpeech();
+                handleSpeechStateChange(null, null);
                 setActiveSession(session);
                 liveLogRef.current = session.executionLog ?? [];
                 setLiveExecutionLog(session.executionLog ?? []);
@@ -1743,9 +1818,9 @@ export default function App() {
 
       <footer className="border-t border-[#E4E7EC] bg-white mt-12 no-print">
         <div className="max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 py-6 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-[#64748B]">
-          <span>Lesewerk · German–English Bilingual Study Agent</span>
+          <span>Lesewerk · German · English · Malayalam Study Agent</span>
           <span>
-            Creates bilingual study materials, quizzes, exam papers, PDFs &amp; PPTX slide decks
+            Trilingual study sheets, quizzes, exam papers, DE &amp; EN voice-over, PDFs &amp; PPTX decks
           </span>
         </div>
       </footer>

@@ -1,14 +1,23 @@
 import { useState } from "react";
-import { Check, Loader2, RefreshCw, RotateCcw, Square, Volume2, X } from "lucide-react";
-import type { StudyQuizQuestion } from "../types/study";
-import { isSpeechSupported, speakGerman, stopGermanSpeech } from "../utils/speech";
+import { Check, Headphones, Loader2, RefreshCw, RotateCcw, Square, Volume2, X } from "lucide-react";
+import type { StudyQuizQuestion, VoiceOverMode } from "../types/study";
+import {
+  isSpeechSupported,
+  speakGerman,
+  speakSequence,
+  stopSpeech,
+  type VoiceOverSegment,
+} from "../utils/speech";
 
 interface QuizSectionProps {
   quizList: StudyQuizQuestion[];
   globalShowEnglish: boolean;
+  globalShowMalayalam: boolean;
+  voiceOverEnabled: boolean;
+  voiceOverMode: VoiceOverMode;
   speechRate: number;
   activeSpeechId: string | null;
-  onSpeechStateChange: (id: string | null) => void;
+  onSpeechStateChange: (id: string | null, label?: string | null) => void;
   onRegenerateAssessments?: () => void;
   isRegenerating?: boolean;
 }
@@ -18,6 +27,9 @@ const OPTION_LETTERS = ["A", "B", "C", "D"];
 export function QuizSection({
   quizList,
   globalShowEnglish,
+  globalShowMalayalam,
+  voiceOverEnabled,
+  voiceOverMode,
   speechRate,
   activeSpeechId,
   onSpeechStateChange,
@@ -53,18 +65,72 @@ export function QuizSection({
     setSelectedAnswers({});
   };
 
-  const handleToggleSpeech = (id: string, text: string) => {
+  const handleToggleSpeech = (id: string, text: string, label: string) => {
     if (activeSpeechId === id) {
-      stopGermanSpeech();
-      onSpeechStateChange(null);
+      stopSpeech();
+      onSpeechStateChange(null, null);
       return;
     }
     speakGerman(
       text,
       speechRate,
-      () => onSpeechStateChange(id),
-      () => onSpeechStateChange(null)
+      () => onSpeechStateChange(id, label),
+      () => onSpeechStateChange(null, null)
     );
+  };
+
+  const handleToggleQuizVoiceOver = (
+    item: StudyQuizQuestion,
+    qIdx: number,
+    includeExplanation: boolean
+  ) => {
+    const voId = `quiz-vo-${qIdx}`;
+    if (activeSpeechId === voId) {
+      stopSpeech();
+      onSpeechStateChange(null, null);
+      return;
+    }
+
+    const segments: VoiceOverSegment[] = [];
+    if (voiceOverMode === "bilingual" || voiceOverMode === "de") {
+      segments.push({
+        lang: "de",
+        text: item.questionDe,
+        label: `Quiz ${qIdx + 1} · Deutsch`,
+        pauseAfterMs: 360,
+      });
+    }
+    if (voiceOverMode === "bilingual" || voiceOverMode === "en") {
+      segments.push({
+        lang: "en",
+        text: item.questionEn,
+        label: `Quiz ${qIdx + 1} · English`,
+        pauseAfterMs: 420,
+      });
+    }
+    if (includeExplanation) {
+      if (voiceOverMode === "bilingual" || voiceOverMode === "de") {
+        segments.push({
+          lang: "de",
+          text: `Erklärung: ${item.explanationDe}`,
+          label: `Quiz ${qIdx + 1} · Erklärung (DE)`,
+          pauseAfterMs: 380,
+        });
+      }
+      if (voiceOverMode === "bilingual" || voiceOverMode === "en") {
+        segments.push({
+          lang: "en",
+          text: `Explanation: ${item.explanationEn}`,
+          label: `Quiz ${qIdx + 1} · Explanation (EN)`,
+        });
+      }
+    }
+
+    speakSequence(segments, speechRate, {
+      onStart: () => onSpeechStateChange(voId, segments[0]?.label ?? `Quiz ${qIdx + 1}`),
+      onSegmentChange: (seg) => onSpeechStateChange(voId, seg.label),
+      onEnd: () => onSpeechStateChange(null, null),
+    });
   };
 
   return (
@@ -199,25 +265,54 @@ export function QuizSection({
                       {item.questionEn}
                     </p>
                   )}
+
+                  {globalShowMalayalam && item.questionMl && (
+                    <p lang="ml" className="font-malayalam text-sm text-[#475569]">
+                      {item.questionMl}
+                    </p>
+                  )}
                 </div>
 
                 {speechAvailable && (
-                  <button
-                    type="button"
-                    onClick={() => handleToggleSpeech(speechId, item.questionDe)}
-                    aria-label={`Listen to German quiz question ${qIdx + 1}`}
-                    className={`p-2 rounded-lg border transition-colors shrink-0 cursor-pointer no-print ${
-                      activeSpeechId === speechId
-                        ? "bg-[#EFF6FF] text-[#1D4ED8] border-[#BFDBFE]"
-                        : "bg-white text-[#64748B] border-[#E4E7EC] hover:text-[#0F172A]"
-                    }`}
-                  >
-                    {activeSpeechId === speechId ? (
-                      <Square className="w-4 h-4 fill-current" />
-                    ) : (
-                      <Volume2 className="w-4 h-4" />
+                  <div className="flex items-center gap-1.5 shrink-0 no-print">
+                    {voiceOverEnabled && (
+                      <button
+                        type="button"
+                        onClick={() => handleToggleQuizVoiceOver(item, qIdx, isAnswered)}
+                        aria-label={`Play voice-over for quiz question ${qIdx + 1}`}
+                        className={`inline-flex items-center gap-1 px-2.5 py-2 rounded-lg border text-xs font-medium transition-colors cursor-pointer ${
+                          activeSpeechId === `quiz-vo-${qIdx}`
+                            ? "bg-[#1D4ED8] text-white border-[#1D4ED8]"
+                            : "bg-[#EFF6FF] text-[#1D4ED8] border-[#BFDBFE] hover:bg-[#DBEAFE]"
+                        }`}
+                      >
+                        {activeSpeechId === `quiz-vo-${qIdx}` ? (
+                          <Square className="w-3.5 h-3.5 fill-current" />
+                        ) : (
+                          <Headphones className="w-3.5 h-3.5" />
+                        )}
+                      </button>
                     )}
-                  </button>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleToggleSpeech(speechId, item.questionDe, `Quiz ${qIdx + 1} · Deutsch`)
+                      }
+                      aria-label={`Listen to German quiz question ${qIdx + 1}`}
+                      className={`p-2 rounded-lg border transition-colors cursor-pointer ${
+                        activeSpeechId === speechId
+                          ? "bg-[#EFF6FF] text-[#1D4ED8] border-[#BFDBFE]"
+                          : "bg-white text-[#64748B] border-[#E4E7EC] hover:text-[#0F172A]"
+                      }`}
+                    >
+                      {activeSpeechId === speechId ? (
+                        <Square className="w-4 h-4 fill-current" />
+                      ) : (
+                        <Volume2 className="w-4 h-4" />
+                      )}
+                    </button>
+                  </div>
                 )}
               </div>
 
@@ -262,11 +357,16 @@ export function QuizSection({
                           {opt.textDe}
                         </span>
                         {(globalShowEnglish || isAnswered) && (
-                          <span
-                            lang="en"
-                            className="block text-xs opacity-80 leading-snug"
-                          >
+                          <span lang="en" className="block text-xs opacity-80 leading-snug">
                             {opt.textEn}
+                          </span>
+                        )}
+                        {(globalShowMalayalam || isAnswered) && opt.textMl && (
+                          <span
+                            lang="ml"
+                            className="block font-malayalam text-xs opacity-80 leading-snug"
+                          >
+                            {opt.textMl}
                           </span>
                         )}
                         {statusLabel && (
@@ -289,7 +389,7 @@ export function QuizSection({
               {isAnswered && (
                 <div className="pt-4 border-t border-[#E4E7EC] space-y-2">
                   <p className="text-xs font-medium text-[#64748B]">
-                    Erklärung · Explanation
+                    Erklärung · Explanation{globalShowMalayalam && item.explanationMl ? " · വിശദീകരണം" : ""}
                   </p>
                   <p lang="de" className="text-sm font-medium text-[#0F172A] leading-relaxed">
                     {item.explanationDe}
@@ -297,6 +397,11 @@ export function QuizSection({
                   <p lang="en" className="text-sm text-[#475569] leading-relaxed">
                     {item.explanationEn}
                   </p>
+                  {globalShowMalayalam && item.explanationMl && (
+                    <p lang="ml" className="font-malayalam text-sm text-[#475569]">
+                      {item.explanationMl}
+                    </p>
+                  )}
                 </div>
               )}
             </article>

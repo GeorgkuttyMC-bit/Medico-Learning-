@@ -8,8 +8,12 @@ interface StudySidebarProps {
   recentSessions: SavedStudySession[];
   showEnglish: boolean;
   onToggleEnglish: (show: boolean) => void;
+  showMalayalam: boolean;
+  onToggleMalayalam: (show: boolean) => void;
   showExplanations: boolean;
   onToggleExplanations: (show: boolean) => void;
+  voiceOverEnabled: boolean;
+  onToggleVoiceOver: (enabled: boolean) => void;
   speechRate: number;
   onChangeSpeechRate: (rate: number) => void;
   onSelectSession: (session: SavedStudySession) => void;
@@ -36,8 +40,12 @@ export function StudySidebar({
   recentSessions,
   showEnglish,
   onToggleEnglish,
+  showMalayalam,
+  onToggleMalayalam,
   showExplanations,
   onToggleExplanations,
+  voiceOverEnabled,
+  onToggleVoiceOver,
   speechRate,
   onChangeSpeechRate,
   onSelectSession,
@@ -58,11 +66,11 @@ export function StudySidebar({
     <aside className="space-y-6 lg:sticky lg:top-24 self-start no-print">
       {/* Contextual Top Deck: Reading Controls when studying, Editorial Guide when on Analyzer */}
       {activeMaterial ? (
-        <div className="bg-white border border-[#E4E7EC] rounded-xl p-6 space-y-6">
+        <div className="bg-white border border-[#E4E7EC] rounded-xl p-6 space-y-5">
           <div>
             <h2 className="text-base font-semibold text-[#0F172A]">Study Controls</h2>
             <p className="mt-1 text-xs text-[#64748B]">
-              Adjust immersion visibility and German audio pace.
+              Choose languages (DE · EN · ML) and voice-over tutor pace.
             </p>
           </div>
 
@@ -73,33 +81,60 @@ export function StudySidebar({
               <button
                 type="button"
                 onClick={() => onToggleEnglish(true)}
-                className={`py-2 px-3 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                className={`py-2 px-2.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
                   showEnglish
                     ? "bg-white text-[#0F172A] shadow-xs"
                     : "text-[#475569] hover:text-[#0F172A]"
                 }`}
               >
-                Bilingual (DE + EN)
+                DE + EN
               </button>
               <button
                 type="button"
                 onClick={() => onToggleEnglish(false)}
-                className={`py-2 px-3 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                className={`py-2 px-2.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
                   !showEnglish
                     ? "bg-white text-[#0F172A] shadow-xs"
                     : "text-[#475569] hover:text-[#0F172A]"
                 }`}
               >
-                German Immersion
+                German Only
               </button>
             </div>
+          </div>
+
+          {/* Malayalam Display Toggle */}
+          <div className="flex items-center justify-between gap-4 pt-1">
+            <div>
+              <span className="block text-xs font-medium text-[#334155]">
+                Malayalam (മലയാളം)
+              </span>
+              <span className="block text-xs text-[#64748B]">
+                Show Malayalam meanings &amp; Q&amp;A
+              </span>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={showMalayalam}
+              onClick={() => onToggleMalayalam(!showMalayalam)}
+              className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8] ${
+                showMalayalam ? "bg-[#1D4ED8]" : "bg-[#CBD5E1]"
+              }`}
+            >
+              <span
+                className={`inline-block h-4 w-4 rounded-full bg-white transition-transform duration-150 ${
+                  showMalayalam ? "translate-x-6" : "translate-x-1"
+                }`}
+              />
+            </button>
           </div>
 
           {/* Explanations Toggle */}
           <div className="flex items-center justify-between gap-4 pt-1">
             <div>
               <span className="block text-xs font-medium text-[#334155]">Concept Explanations</span>
-              <span className="block text-xs text-[#64748B]">Show DE &amp; EN commentary</span>
+              <span className="block text-xs text-[#64748B]">Show DE, EN &amp; ML commentary</span>
             </div>
             <button
               type="button"
@@ -118,32 +153,55 @@ export function StudySidebar({
             </button>
           </div>
 
+          {/* Voice-Over Tutor Switch */}
+          <div className="flex items-center justify-between gap-4 pt-1">
+            <div>
+              <span className="block text-xs font-medium text-[#334155]">
+                Voice-Over Tutor
+              </span>
+              <span className="block text-xs text-[#64748B]">Spoken DE &amp; EN explanations</span>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={voiceOverEnabled}
+              onClick={() => onToggleVoiceOver(!voiceOverEnabled)}
+              className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8] ${
+                voiceOverEnabled ? "bg-[#1D4ED8]" : "bg-[#CBD5E1]"
+              }`}
+            >
+              <span
+                className={`inline-block h-4 w-4 rounded-full bg-white transition-transform duration-150 ${
+                  voiceOverEnabled ? "translate-x-6" : "translate-x-1"
+                }`}
+              />
+            </button>
+          </div>
+
           {/* Speech Speed Control */}
           <div className="space-y-2 pt-1">
-            <span className="block text-xs font-medium text-[#334155]">Pronunciation Pace</span>
-            <div className="grid grid-cols-2 gap-1 p-1 bg-[#F1F5F9] rounded-lg">
-              <button
-                type="button"
-                onClick={() => onChangeSpeechRate(0.8)}
-                className={`py-2 px-3 text-xs font-medium font-mono tabular-nums rounded-md transition-colors whitespace-nowrap cursor-pointer ${
-                  speechRate === 0.8
-                    ? "bg-white text-[#0F172A] shadow-xs"
-                    : "text-[#475569] hover:text-[#0F172A]"
-                }`}
-              >
-                0.8× Learner
-              </button>
-              <button
-                type="button"
-                onClick={() => onChangeSpeechRate(1.0)}
-                className={`py-2 px-3 text-xs font-medium font-mono tabular-nums rounded-md transition-colors whitespace-nowrap cursor-pointer ${
-                  speechRate === 1.0
-                    ? "bg-white text-[#0F172A] shadow-xs"
-                    : "text-[#475569] hover:text-[#0F172A]"
-                }`}
-              >
-                1.0× Natural
-              </button>
+            <span className="block text-xs font-medium text-[#334155]">Voice-Over Pace</span>
+            <div className="grid grid-cols-3 gap-1 p-1 bg-[#F1F5F9] rounded-lg">
+              {(
+                [
+                  { rate: 0.8, label: "0.8×" },
+                  { rate: 1.0, label: "1.0×" },
+                  { rate: 1.15, label: "1.15×" },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.rate}
+                  type="button"
+                  onClick={() => onChangeSpeechRate(opt.rate)}
+                  className={`py-2 px-2 text-xs font-medium font-mono tabular-nums rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                    speechRate === opt.rate
+                      ? "bg-white text-[#0F172A] shadow-xs"
+                      : "text-[#475569] hover:text-[#0F172A]"
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
             </div>
           </div>
 

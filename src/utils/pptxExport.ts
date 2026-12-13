@@ -56,8 +56,8 @@ export async function exportStudyMaterialToPptx(
 
   const pptx = new PptxGenJS();
   pptx.layout = "LAYOUT_WIDE"; // 13.333 x 7.5 in
-  pptx.author = "Lesewerk Bilingual Study Agent";
-  pptx.subject = `CEFR ${material.cefrLevel} German-English Study Pack`;
+  pptx.author = "Lesewerk Trilingual Study Agent";
+  pptx.subject = `CEFR ${material.cefrLevel} German-English-Malayalam Study Pack`;
   pptx.title = material.title;
 
   let slideCount = 0;
@@ -135,7 +135,7 @@ export async function exportStudyMaterialToPptx(
     });
 
     // Footer
-    slide.addText("Lesewerk · German–English Bilingual Study Agent", {
+    slide.addText("Lesewerk · German · English · Malayalam Study Agent", {
       x: 0.6,
       y: 7.05,
       w: 9.0,
@@ -375,34 +375,52 @@ export async function exportStudyMaterialToPptx(
         // Bottom Paired Takeaway Banner
         slide.addShape("rect", {
           x: 0.6,
-          y: 5.88,
+          y: 5.82,
           w: 12.13,
-          h: 0.98,
+          h: 1.08,
           fill: { color: COLORS.cobaltSoft },
           line: { color: "BFDBFE", width: 1 },
         });
         slide.addText(`Merksatz (DE): ${truncateText(s.takeawayDe, 130)}`, {
           x: 0.85,
-          y: 5.98,
+          y: 5.89,
           w: 11.63,
-          h: 0.36,
+          h: 0.3,
           fontFace: "Arial",
-          fontSize: 11.5,
+          fontSize: 10.5,
           bold: true,
           color: COLORS.ink,
         });
         slide.addText(`Key Takeaway (EN): ${truncateText(s.takeawayEn, 130)}`, {
           x: 0.85,
-          y: 6.38,
+          y: 6.21,
           w: 11.63,
-          h: 0.36,
+          h: 0.3,
           fontFace: "Arial",
-          fontSize: 11,
+          fontSize: 10,
           color: COLORS.body,
         });
+        if (s.takeawayMl) {
+          slide.addText(`മലയാളം (ML): ${truncateText(s.takeawayMl, 130)}`, {
+            x: 0.85,
+            y: 6.53,
+            w: 11.63,
+            h: 0.3,
+            fontFace: "Arial",
+            fontSize: 9.5,
+            color: COLORS.cobalt,
+          });
+        }
 
-        if (s.speakerNotes) {
-          slide.addNotes(s.speakerNotes);
+        const noteLines = [
+          s.speakerNotes,
+          s.titleMl ? `Malayalam Title: ${s.titleMl}` : null,
+          s.bulletsMl && s.bulletsMl.length > 0
+            ? `Malayalam Points:\n- ${s.bulletsMl.join("\n- ")}`
+            : null,
+        ].filter(Boolean);
+        if (noteLines.length > 0) {
+          slide.addNotes(noteLines.join("\n\n"));
         }
       });
     } else {
@@ -493,6 +511,17 @@ export async function exportStudyMaterialToPptx(
           color: COLORS.muted,
           valign: "top",
         });
+
+        if (sec.malayalamTranslation || sec.malayalamExplanation) {
+          slide.addNotes(
+            [
+              sec.malayalamTranslation ? `മലയാളം (ML): ${sec.malayalamTranslation}` : null,
+              sec.malayalamExplanation ? `വിശദീകരണം (ML): ${sec.malayalamExplanation}` : null,
+            ]
+              .filter(Boolean)
+              .join("\n\n")
+          );
+        }
       });
     }
   }
@@ -586,7 +615,15 @@ export async function exportStudyMaterialToPptx(
       }
 
       slide.addNotes(
-        `Correct Option: ${OPTION_LETTERS[quiz.correctIndex] ?? quiz.correctIndex + 1}\nDE: ${quiz.explanationDe}\nEN: ${quiz.explanationEn}`
+        [
+          `Correct Option: ${OPTION_LETTERS[quiz.correctIndex] ?? quiz.correctIndex + 1}`,
+          `DE: ${quiz.explanationDe}`,
+          `EN: ${quiz.explanationEn}`,
+          quiz.questionMl ? `ML Question: ${quiz.questionMl}` : null,
+          quiz.explanationMl ? `ML Explanation: ${quiz.explanationMl}` : null,
+        ]
+          .filter(Boolean)
+          .join("\n")
       );
     });
   }
@@ -665,7 +702,15 @@ export async function exportStudyMaterialToPptx(
       const notesText = part.questions
         .map(
           (q, qIdx) =>
-            `Q${pIdx + 1}.${qIdx + 1} Model Answer:\nDE: ${q.modelAnswerDe}\nEN: ${q.modelAnswerEn}`
+            [
+              `Q${pIdx + 1}.${qIdx + 1} Model Answer:`,
+              `DE: ${q.modelAnswerDe}`,
+              `EN: ${q.modelAnswerEn}`,
+              q.promptMl ? `ML Question: ${q.promptMl}` : null,
+              q.modelAnswerMl ? `ML Answer: ${q.modelAnswerMl}` : null,
+            ]
+              .filter(Boolean)
+              .join("\n")
         )
         .join("\n\n");
       slide.addNotes(notesText);

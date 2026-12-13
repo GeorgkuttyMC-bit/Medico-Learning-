@@ -60,6 +60,11 @@ export const studyMaterialSchema: Schema = {
       type: Type.STRING,
       description: "English translation of the concise overview.",
     },
+    summaryMl: {
+      type: Type.STRING,
+      description:
+        "Natural, clear Malayalam (മലയാളം) translation of the concise overview written in Malayalam script.",
+    },
     sections: {
       type: Type.ARRAY,
       description: "Logical study sections extracted from the source material.",
@@ -74,6 +79,11 @@ export const studyMaterialSchema: Schema = {
             type: Type.STRING,
             description: "Accurate, natural English translation of germanText.",
           },
+          malayalamTranslation: {
+            type: Type.STRING,
+            description:
+              "Accurate, natural Malayalam (മലയാളം) translation of germanText written in Malayalam script.",
+          },
           germanExplanation: {
             type: Type.STRING,
             description:
@@ -83,46 +93,73 @@ export const studyMaterialSchema: Schema = {
             type: Type.STRING,
             description: "English meaning of the German explanation.",
           },
+          malayalamExplanation: {
+            type: Type.STRING,
+            description:
+              "Clear, student-friendly Malayalam (മലയാളം) meaning of the explanation written in Malayalam script.",
+          },
           keyVocabulary: {
             type: Type.ARRAY,
             description:
-              "2 to 4 notable German words or expressions from this section with English meanings and brief grammar notes (e.g. article/plural or verb tense).",
+              "2 to 4 notable German words or expressions from this section with English and Malayalam meanings and brief grammar notes (e.g. article/plural or verb tense).",
             items: {
               type: Type.OBJECT,
               properties: {
                 termDe: { type: Type.STRING },
                 termEn: { type: Type.STRING },
+                termMl: {
+                  type: Type.STRING,
+                  description: "Malayalam (മലയാളം) meaning of the German term.",
+                },
                 note: { type: Type.STRING },
               },
-              required: ["termDe", "termEn", "note"],
+              required: ["termDe", "termEn", "termMl", "note"],
             },
           },
         },
         required: [
           "germanText",
           "englishTranslation",
+          "malayalamTranslation",
           "germanExplanation",
           "englishExplanation",
+          "malayalamExplanation",
           "keyVocabulary",
         ],
       },
     },
     qaList: {
       type: Type.ARRAY,
-      description: "3 to 6 comprehension questions and model answers in both German and English.",
+      description:
+        "3 to 6 comprehension questions and model answers in German, English, and Malayalam.",
       items: {
         type: Type.OBJECT,
         properties: {
           questionDe: { type: Type.STRING },
           questionEn: { type: Type.STRING },
+          questionMl: {
+            type: Type.STRING,
+            description: "Malayalam (മലയാളം) translation of the question.",
+          },
           answerDe: { type: Type.STRING },
           answerEn: { type: Type.STRING },
+          answerMl: {
+            type: Type.STRING,
+            description: "Malayalam (മലയാളം) translation of the model answer.",
+          },
         },
-        required: ["questionDe", "questionEn", "answerDe", "answerEn"],
+        required: [
+          "questionDe",
+          "questionEn",
+          "questionMl",
+          "answerDe",
+          "answerEn",
+          "answerMl",
+        ],
       },
     },
   },
-  required: ["title", "cefrLevel", "summaryDe", "summaryEn", "sections", "qaList"],
+  required: ["title", "cefrLevel", "summaryDe", "summaryEn", "summaryMl", "sections", "qaList"],
 };
 
 export const assessmentSchema: Schema = {
@@ -131,22 +168,25 @@ export const assessmentSchema: Schema = {
     quizList: {
       type: Type.ARRAY,
       description:
-        "5 to 6 multiple-choice quiz questions directly based on the source content, vocabulary, and grammar.",
+        "5 to 6 multiple-choice quiz questions directly based on the source content, vocabulary, and grammar in German, English, and Malayalam.",
       items: {
         type: Type.OBJECT,
         properties: {
           questionDe: { type: Type.STRING },
           questionEn: { type: Type.STRING },
+          questionMl: { type: Type.STRING },
           options: {
             type: Type.ARRAY,
-            description: "Exactly 4 concise answer choices in German with English translations.",
+            description:
+              "Exactly 4 concise answer choices in German with English and Malayalam translations.",
             items: {
               type: Type.OBJECT,
               properties: {
                 textDe: { type: Type.STRING },
                 textEn: { type: Type.STRING },
+                textMl: { type: Type.STRING },
               },
-              required: ["textDe", "textEn"],
+              required: ["textDe", "textEn", "textMl"],
             },
           },
           correctIndex: {
@@ -161,26 +201,34 @@ export const assessmentSchema: Schema = {
             type: Type.STRING,
             description: "English translation of the quiz answer explanation.",
           },
+          explanationMl: {
+            type: Type.STRING,
+            description: "Malayalam (മലയാളം) translation of the quiz answer explanation.",
+          },
         },
         required: [
           "questionDe",
           "questionEn",
+          "questionMl",
           "options",
           "correctIndex",
           "explanationDe",
           "explanationEn",
+          "explanationMl",
         ],
       },
     },
     examPaper: {
       type: Type.OBJECT,
       description:
-        "A complete structured German-English mock examination paper based strictly on the study content.",
+        "A complete structured German-English-Malayalam mock examination paper based strictly on the study content.",
       properties: {
         examTitleDe: { type: Type.STRING },
         examTitleEn: { type: Type.STRING },
+        examTitleMl: { type: Type.STRING },
         instructionsDe: { type: Type.STRING },
         instructionsEn: { type: Type.STRING },
+        instructionsMl: { type: Type.STRING },
         durationMinutes: { type: Type.INTEGER },
         totalMarks: { type: Type.INTEGER },
         parts: {
@@ -192,8 +240,10 @@ export const assessmentSchema: Schema = {
             properties: {
               partTitleDe: { type: Type.STRING },
               partTitleEn: { type: Type.STRING },
+              partTitleMl: { type: Type.STRING },
               instructionsDe: { type: Type.STRING },
               instructionsEn: { type: Type.STRING },
+              instructionsMl: { type: Type.STRING },
               marks: { type: Type.INTEGER },
               questions: {
                 type: Type.ARRAY,
@@ -202,6 +252,7 @@ export const assessmentSchema: Schema = {
                   properties: {
                     promptDe: { type: Type.STRING },
                     promptEn: { type: Type.STRING },
+                    promptMl: { type: Type.STRING },
                     marks: { type: Type.INTEGER },
                     questionType: {
                       type: Type.STRING,
@@ -210,14 +261,17 @@ export const assessmentSchema: Schema = {
                     },
                     modelAnswerDe: { type: Type.STRING },
                     modelAnswerEn: { type: Type.STRING },
+                    modelAnswerMl: { type: Type.STRING },
                   },
                   required: [
                     "promptDe",
                     "promptEn",
+                    "promptMl",
                     "marks",
                     "questionType",
                     "modelAnswerDe",
                     "modelAnswerEn",
+                    "modelAnswerMl",
                   ],
                 },
               },
@@ -225,8 +279,10 @@ export const assessmentSchema: Schema = {
             required: [
               "partTitleDe",
               "partTitleEn",
+              "partTitleMl",
               "instructionsDe",
               "instructionsEn",
+              "instructionsMl",
               "marks",
               "questions",
             ],
@@ -236,8 +292,10 @@ export const assessmentSchema: Schema = {
       required: [
         "examTitleDe",
         "examTitleEn",
+        "examTitleMl",
         "instructionsDe",
         "instructionsEn",
+        "instructionsMl",
         "durationMinutes",
         "totalMarks",
         "parts",
@@ -252,12 +310,14 @@ export const presentationDeckSchema: Schema = {
   properties: {
     deckTitleDe: { type: Type.STRING },
     deckTitleEn: { type: Type.STRING },
+    deckTitleMl: { type: Type.STRING },
     subtitleDe: { type: Type.STRING },
     subtitleEn: { type: Type.STRING },
+    subtitleMl: { type: Type.STRING },
     slides: {
       type: Type.ARRAY,
       description:
-        "7 to 12 concise, presentation-ready bilingual slides covering overview, core study topics, key vocabulary, comprehension Q&A, quiz review, and exam prep.",
+        "7 to 12 concise, presentation-ready trilingual slides (German, English, Malayalam) covering overview, core study topics, key vocabulary, comprehension Q&A, quiz review, and exam prep.",
       items: {
         type: Type.OBJECT,
         properties: {
@@ -268,6 +328,7 @@ export const presentationDeckSchema: Schema = {
           },
           titleDe: { type: Type.STRING },
           titleEn: { type: Type.STRING },
+          titleMl: { type: Type.STRING },
           bulletsDe: {
             type: Type.ARRAY,
             items: { type: Type.STRING },
@@ -278,6 +339,11 @@ export const presentationDeckSchema: Schema = {
             items: { type: Type.STRING },
             description: "Matching 3 to 4 concise English bullet points.",
           },
+          bulletsMl: {
+            type: Type.ARRAY,
+            items: { type: Type.STRING },
+            description: "Matching 3 to 4 concise Malayalam (മലയാളം) bullet points.",
+          },
           takeawayDe: {
             type: Type.STRING,
             description: "One-line German key takeaway or grammar tip.",
@@ -286,9 +352,13 @@ export const presentationDeckSchema: Schema = {
             type: Type.STRING,
             description: "Matching one-line English takeaway.",
           },
+          takeawayMl: {
+            type: Type.STRING,
+            description: "Matching one-line Malayalam (മലയാളം) takeaway.",
+          },
           speakerNotes: {
             type: Type.STRING,
-            description: "Brief bilingual presenter notes (2-3 sentences).",
+            description: "Brief bilingual German & English presenter notes (2-3 sentences).",
           },
         },
         required: [
@@ -296,54 +366,67 @@ export const presentationDeckSchema: Schema = {
           "category",
           "titleDe",
           "titleEn",
+          "titleMl",
           "bulletsDe",
           "bulletsEn",
+          "bulletsMl",
           "takeawayDe",
           "takeawayEn",
+          "takeawayMl",
           "speakerNotes",
         ],
       },
     },
   },
-  required: ["deckTitleDe", "deckTitleEn", "subtitleDe", "subtitleEn", "slides"],
+  required: [
+    "deckTitleDe",
+    "deckTitleEn",
+    "deckTitleMl",
+    "subtitleDe",
+    "subtitleEn",
+    "subtitleMl",
+    "slides",
+  ],
 };
 
-const DECK_AGENT_INSTRUCTION = `You are a bilingual German-English Educational Presentation Design Agent.
-Given structured German-English study material (plus optional quiz and exam questions):
+const DECK_AGENT_INSTRUCTION = `You are a trilingual German–English–Malayalam Educational Presentation Design Agent.
+Given structured study material (plus optional quiz and exam questions):
 1. Distill the material into 7 to 10 crisp, scannable widescreen presentation slides.
-2. EVERY slide MUST contain paired German AND English content (titleDe + titleEn, bulletsDe + bulletsEn, takeawayDe + takeawayEn).
+2. EVERY slide MUST contain paired German, English, AND natural Malayalam (മലയാളം) content (titleDe + titleEn + titleMl, bulletsDe + bulletsEn + bulletsMl, takeawayDe + takeawayEn + takeawayMl).
 3. Keep bullets short and slide-friendly (3 to 4 concise points per language, under 18 words each) — never dump long paragraphs onto slides.
 4. Cover: (a) Lesson Overview, (b) Core Study Concepts (1 slide per major section), (c) Essential Vocabulary & Grammar, (d) Key Comprehension Q&A, (e) Practice Quiz / Exam Prep Highlights, and (f) Final Review Summary.
-5. Add practical bilingual speakerNotes for teachers or self-study revision.`;
+5. Add practical bilingual (German + English) speakerNotes for teachers or self-study revision.`;
 
-const STUDY_AGENT_INSTRUCTION = `You are a bilingual German-English Educational Study Agent.
+const STUDY_AGENT_INSTRUCTION = `You are a trilingual German–English–Malayalam Educational Study Agent.
 Given German educational material (one or more worksheet photos, PDF documents, web articles, or passages):
 1. Accurately extract and preserve the German content, organizing it into logical, digestible study sections (2 to 6 sections for a single document, or up to 10 sections when synthesizing multiple pages or documents in order).
 2. Detect the CEFR proficiency level (A1, A2, B1, B2, C1, or C2) accurately.
-3. For EVERY section, provide a complete German block AND an English block:
+3. For EVERY section, provide complete German, English, AND Malayalam (മലയാളം) blocks:
    - germanText: faithful German passage/excerpt
    - germanExplanation: clear, pedagogical explanation in simpler German covering meaning, context, or notable grammar
    - englishTranslation: natural English translation of germanText
    - englishExplanation: clear English equivalent of germanExplanation
-   - keyVocabulary: 2 to 4 important terms with article/gender or grammar note
-4. Create 3 to 6 comprehension Q&A pairs in both German and English so students can self-test understanding across the full material.
-If the source contains mixed languages or English instructions around German content, focus the German blocks on the German educational material and ensure both German and English sections are thoroughly completed.`;
+   - malayalamTranslation: accurate, natural Malayalam (മലയാളം) translation of germanText in native Malayalam Unicode script
+   - malayalamExplanation: clear, student-friendly Malayalam (മലയാളം) explanation matching germanExplanation
+   - keyVocabulary: 2 to 4 important terms with English meaning (termEn), Malayalam meaning (termMl), and brief grammar note
+4. Create 3 to 6 comprehension Q&A pairs in German, English, AND Malayalam (questionDe/En/Ml and answerDe/En/Ml) so students can self-test understanding across the full material.
+If the source contains mixed languages or English instructions around German content, focus the German blocks on the German educational material and ensure German, English, and Malayalam sections are thoroughly completed.`;
 
-const ASSESSMENT_AGENT_INSTRUCTION = `You are a bilingual German-English Examination & Quiz Authoring Agent.
-Given extracted German-English study material and an optional student exam goal:
+const ASSESSMENT_AGENT_INSTRUCTION = `You are a trilingual German–English–Malayalam Examination & Quiz Authoring Agent.
+Given extracted study material and an optional student exam goal:
 1. Author 5 to 6 high-quality multiple-choice quiz questions (quizList) grounded strictly in the material's facts, vocabulary, and grammar.
-   - Every question, option, and explanation MUST have both a German version and an English version.
+   - Every question, option, and explanation MUST have German, English, AND natural Malayalam (മലയാളം) versions.
    - Keep each option concise (a short phrase or brief sentence, never revealing hints or whether it is correct inside the option text).
    - Vary correctIndex across 0, 1, 2, and 3.
-2. Author a complete, realistic, print-ready Bilingual Exam Question Paper (examPaper) calibrated to the material's CEFR level:
-   - Include 3 distinct parts, each with German AND English titles, instructions, mark totals, questions, and bilingual model answers (marking scheme):
+2. Author a complete, realistic, print-ready Trilingual Exam Question Paper (examPaper) calibrated to the material's CEFR level:
+   - Include 3 distinct parts, each with German, English, AND Malayalam titles, instructions, mark totals, questions, and trilingual model answers (marking scheme):
      * Part 1: Leseverständnis / Reading Comprehension (3–4 short-answer or true/false justification questions)
      * Part 2: Wortschatz & Grammatik / Vocabulary & Grammar (3–4 fill-in-the-blank or sentence transformation items using exact terms/grammar from the material)
-     * Part 3: Schriftlicher Ausdruck / Written Response (1–2 structured short paragraph / essay prompts tied to the topic, with sample high-scoring model responses in German and English)
+     * Part 3: Schriftlicher Ausdruck / Written Response (1–2 structured short paragraph / essay prompts tied to the topic, with sample high-scoring model responses in German, English, and Malayalam)
    - Ensure the sum of question marks inside each part equals part.marks, and the sum of part.marks equals examPaper.totalMarks.`;
 
 const BASE_STUDY_PROMPT =
-  "Analyze this German educational content. Break it into logical sections, explain each concept clearly in German, and provide the English translation and English explanation directly beneath each German block. Also extract key vocabulary and generate bilingual comprehension Q&A in both German and English.";
+  "Analyze this German educational content. Break it into logical sections, explain each concept clearly in German, and provide both the English and natural Malayalam (മലയാളം) translations and explanations directly beneath each German block. Also extract key vocabulary (DE + EN + ML) and generate trilingual comprehension Q&A in German, English, and Malayalam.";
 
 function getAiClient(): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY;

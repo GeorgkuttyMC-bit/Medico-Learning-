@@ -8,6 +8,7 @@ import {
   Cpu,
   FileText,
   FileUp,
+  Headphones,
   Link2,
   Loader2,
   Plus,
@@ -19,6 +20,7 @@ import type {
   AgentDeliverables,
   FreeModelPreference,
   InputSourceType,
+  VoiceOverMode,
 } from "../types/study";
 
 export type MultiFileMode = "combined" | "separate";
@@ -106,6 +108,8 @@ export function InputSwitcher({
   const [includeQuizzes, setIncludeQuizzes] = useState(true);
   const [includeExamPaper, setIncludeExamPaper] = useState(true);
   const [includePresentationDeck, setIncludePresentationDeck] = useState(true);
+  const [voiceOverEnabled, setVoiceOverEnabled] = useState(true);
+  const [voiceOverMode, setVoiceOverMode] = useState<VoiceOverMode>("bilingual");
   const [studyGoal, setStudyGoal] = useState("");
   const [modelPreference, setModelPreference] = useState<FreeModelPreference>("auto");
 
@@ -114,6 +118,8 @@ export function InputSwitcher({
     quizzes: includeQuizzes,
     examPaper: includeExamPaper,
     presentationDeck: includePresentationDeck,
+    voiceOverEnabled,
+    voiceOverMode,
     goal: studyGoal.trim(),
     modelPreference,
   });
@@ -669,7 +675,7 @@ export function InputSwitcher({
             <div className="flex items-baseline gap-2">
               <span className="font-mono text-xs font-medium text-[#1D4ED8] tabular-nums">02</span>
               <h2 className="text-sm font-semibold text-[#0F172A]">
-                Choose what the agent creates (DE + EN)
+                Choose what the agent creates (DE · EN · മലയാളം)
               </h2>
             </div>
 
@@ -683,7 +689,7 @@ export function InputSwitcher({
                     Study Materials &amp; Q&amp;A
                   </span>
                   <span className="block text-[11px] text-[#475569] truncate">
-                    DE + EN cards, grammar &amp; vocab
+                    German, English &amp; Malayalam cards
                   </span>
                 </div>
               </div>
@@ -713,7 +719,7 @@ export function InputSwitcher({
                     Interactive Quizzes
                   </span>
                   <span className="block text-[11px] text-[#475569] truncate">
-                    Bilingual MCQs &amp; explanations
+                    DE · EN · ML MCQs &amp; explanations
                   </span>
                 </div>
               </button>
@@ -743,7 +749,7 @@ export function InputSwitcher({
                     Exam Question Paper
                   </span>
                   <span className="block text-[11px] text-[#475569] truncate">
-                    3-part DE + EN paper &amp; key
+                    3-part DE · EN · ML paper &amp; key
                   </span>
                 </div>
               </button>
@@ -773,11 +779,80 @@ export function InputSwitcher({
                     Presentation Slides (PPTX)
                   </span>
                   <span className="block text-[11px] text-[#475569] truncate">
-                    16:9 bilingual deck + PDF export
+                    16:9 trilingual deck + PDF export
                   </span>
                 </div>
               </button>
             </div>
+          </div>
+
+          {/* Optional Voice-Over Tutor Selector */}
+          <div className="p-3.5 rounded-lg bg-[#F8FAFC] border border-[#E4E7EC] space-y-3">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-start gap-2.5 min-w-0">
+                <Headphones
+                  className="w-4 h-4 text-[#1D4ED8] shrink-0 mt-0.5"
+                  aria-hidden="true"
+                />
+                <div className="min-w-0">
+                  <span className="block text-xs font-semibold text-[#0F172A]">
+                    Voice-Over Audio Explanations (Optional)
+                  </span>
+                  <span className="block text-[11px] text-[#64748B] mt-0.5">
+                    Spoken explanations of content &amp; Q&amp;A in German and English.
+                  </span>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                role="switch"
+                aria-checked={voiceOverEnabled}
+                aria-label="Enable Voice-Over Audio Explanations"
+                disabled={isAnalyzing}
+                onClick={() => setVoiceOverEnabled((prev) => !prev)}
+                className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors shrink-0 cursor-pointer disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8] ${
+                  voiceOverEnabled ? "bg-[#1D4ED8]" : "bg-[#CBD5E1]"
+                }`}
+              >
+                <span
+                  className={`inline-block h-4 w-4 rounded-full bg-white transition-transform duration-150 ${
+                    voiceOverEnabled ? "translate-x-6" : "translate-x-1"
+                  }`}
+                />
+              </button>
+            </div>
+
+            {voiceOverEnabled && (
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-2 border-t border-[#E4E7EC]">
+                <span className="text-[11px] font-medium text-[#475569]">
+                  Default narration language
+                </span>
+                <div className="grid grid-cols-3 sm:inline-flex items-center gap-1 p-1 bg-[#E2E8F0]/70 rounded-lg">
+                  {(
+                    [
+                      { id: "bilingual", label: "DE + EN" },
+                      { id: "de", label: "Deutsch" },
+                      { id: "en", label: "English" },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      disabled={isAnalyzing}
+                      onClick={() => setVoiceOverMode(opt.id)}
+                      className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                        voiceOverMode === opt.id
+                          ? "bg-white text-[#0F172A] shadow-xs"
+                          : "text-[#475569] hover:text-[#0F172A]"
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Free AI Model Pool Selector */}
