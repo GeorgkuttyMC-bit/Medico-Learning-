@@ -87,6 +87,14 @@ export interface PresentationDeck {
 
 export type ExportScope = 'all' | 'study' | 'quiz' | 'exam';
 
+export type FreeModelPreference = 'auto' | 'gemini-3.5-flash-lite' | 'gemini-4-hydrogen';
+
+export interface AgentModelMeta {
+  modelUsed: string;
+  attemptedModels: string[];
+  fallbackUsed: boolean;
+}
+
 export type AgentExecutionStatus = 'running' | 'completed' | 'error' | 'skipped';
 
 export interface AgentExecutionEntry {
@@ -111,6 +119,7 @@ export interface StudyMaterial {
   quizList?: StudyQuizQuestion[];
   examPaper?: ExamPaper;
   presentationDeck?: PresentationDeck;
+  _meta?: AgentModelMeta;
 }
 
 export interface AgentDeliverables {
@@ -119,6 +128,7 @@ export interface AgentDeliverables {
   examPaper: boolean;
   presentationDeck: boolean;
   goal: string;
+  modelPreference: FreeModelPreference;
 }
 
 export type InputSourceType = 'file' | 'url' | 'text';

@@ -5,6 +5,7 @@ import {
   ArrowRight,
   ArrowUp,
   Check,
+  Cpu,
   FileText,
   FileUp,
   Link2,
@@ -14,7 +15,11 @@ import {
   X,
 } from "lucide-react";
 import { SAMPLE_PASSAGES, SAMPLE_URLS, type SamplePassage } from "../data/samples";
-import type { AgentDeliverables, InputSourceType } from "../types/study";
+import type {
+  AgentDeliverables,
+  FreeModelPreference,
+  InputSourceType,
+} from "../types/study";
 
 export type MultiFileMode = "combined" | "separate";
 
@@ -45,6 +50,28 @@ const ACCEPTED_TYPES = new Set([
   "image/gif",
   "application/pdf",
 ]);
+
+const FREE_MODEL_OPTIONS: Array<{
+  id: FreeModelPreference;
+  label: string;
+  caption: string;
+}> = [
+  {
+    id: "auto",
+    label: "Auto Free Pool",
+    caption: "Flash Lite + Hydrogen 4 failover",
+  },
+  {
+    id: "gemini-3.5-flash-lite",
+    label: "Flash Lite",
+    caption: "Fastest (~2s) · Free",
+  },
+  {
+    id: "gemini-4-hydrogen",
+    label: "Hydrogen 4",
+    caption: "Deeper · Auto-fallback",
+  },
+];
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -80,6 +107,7 @@ export function InputSwitcher({
   const [includeExamPaper, setIncludeExamPaper] = useState(true);
   const [includePresentationDeck, setIncludePresentationDeck] = useState(true);
   const [studyGoal, setStudyGoal] = useState("");
+  const [modelPreference, setModelPreference] = useState<FreeModelPreference>("auto");
 
   const currentDeliverables = (): AgentDeliverables => ({
     studyMaterials: true,
@@ -87,6 +115,7 @@ export function InputSwitcher({
     examPaper: includeExamPaper,
     presentationDeck: includePresentationDeck,
     goal: studyGoal.trim(),
+    modelPreference,
   });
 
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -214,7 +243,7 @@ export function InputSwitcher({
         totalBytes > MAX_COMBINED_BYTES
       ) {
         setLocalError(
-          "Combined file size exceeds 35 MB. Switch to 'Separate Study Sheets' or remove a file."
+          "Combined file size exceeds 35 MB. Switch to 'Separate Sheets' or remove a file."
         );
         return;
       }
@@ -262,14 +291,24 @@ export function InputSwitcher({
   return (
     <section
       aria-label="Source input"
-      className="bg-white border border-[#E4E7EC] rounded-xl p-6 sm:p-8"
+      className="bg-white border border-[#E4E7EC] rounded-xl p-5 sm:p-8"
     >
-      {/* Segmented Input Switcher */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-6 border-b border-[#E4E7EC]">
+      {/* Step 1 Header & Segmented Input Switcher */}
+      <div className="space-y-3 pb-5 border-b border-[#E4E7EC]">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <div className="flex items-baseline gap-2">
+            <span className="font-mono text-xs font-medium text-[#1D4ED8] tabular-nums">01</span>
+            <h2 className="text-sm font-semibold text-[#0F172A]">Add your German content</h2>
+          </div>
+          <p className="text-xs text-[#64748B] whitespace-nowrap">
+            Up to {MAX_FILES} images or PDFs · 15 MB each
+          </p>
+        </div>
+
         <div
           role="tablist"
           aria-label="Input mode"
-          className="inline-flex items-center gap-1 p-1 bg-[#F1F5F9] rounded-lg self-start"
+          className="grid grid-cols-3 sm:inline-flex items-center gap-1 p-1 bg-[#F1F5F9] rounded-lg w-full sm:w-auto"
         >
           <button
             type="button"
@@ -280,14 +319,14 @@ export function InputSwitcher({
               setLocalError(null);
               onClearError();
             }}
-            className={`inline-flex items-center gap-2 px-3.5 py-2 text-sm font-medium rounded-md transition-all duration-150 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[#1D4ED8] ${
+            className={`inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3.5 py-2.5 min-h-[42px] text-xs sm:text-sm font-medium rounded-md transition-all duration-150 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[#1D4ED8] ${
               activeTab === "file"
                 ? "bg-white text-[#0F172A] shadow-xs"
                 : "text-[#475569] hover:text-[#0F172A]"
             }`}
           >
-            <FileUp className="w-4 h-4" aria-hidden="true" />
-            Upload Image / PDF
+            <FileUp className="w-4 h-4 shrink-0" aria-hidden="true" />
+            <span>Files &amp; PDFs</span>
           </button>
 
           <button
@@ -299,14 +338,14 @@ export function InputSwitcher({
               setLocalError(null);
               onClearError();
             }}
-            className={`inline-flex items-center gap-2 px-3.5 py-2 text-sm font-medium rounded-md transition-all duration-150 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[#1D4ED8] ${
+            className={`inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3.5 py-2.5 min-h-[42px] text-xs sm:text-sm font-medium rounded-md transition-all duration-150 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[#1D4ED8] ${
               activeTab === "url"
                 ? "bg-white text-[#0F172A] shadow-xs"
                 : "text-[#475569] hover:text-[#0F172A]"
             }`}
           >
-            <Link2 className="w-4 h-4" aria-hidden="true" />
-            Paste Link
+            <Link2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+            <span>Web Link</span>
           </button>
 
           <button
@@ -318,20 +357,16 @@ export function InputSwitcher({
               setLocalError(null);
               onClearError();
             }}
-            className={`inline-flex items-center gap-2 px-3.5 py-2 text-sm font-medium rounded-md transition-all duration-150 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[#1D4ED8] ${
+            className={`inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3.5 py-2.5 min-h-[42px] text-xs sm:text-sm font-medium rounded-md transition-all duration-150 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-[#1D4ED8] ${
               activeTab === "text"
                 ? "bg-white text-[#0F172A] shadow-xs"
                 : "text-[#475569] hover:text-[#0F172A]"
             }`}
           >
-            <TypeIcon className="w-4 h-4" aria-hidden="true" />
-            Paste Text
+            <TypeIcon className="w-4 h-4 shrink-0" aria-hidden="true" />
+            <span>Paste Text</span>
           </button>
         </div>
-
-        <p className="text-xs text-[#64748B] whitespace-nowrap">
-          Up to {MAX_FILES} images or PDFs · 15 MB each
-        </p>
       </div>
 
       <form onSubmit={handleSubmit} className="mt-6 space-y-6">
@@ -365,21 +400,21 @@ export function InputSwitcher({
                     fileInputRef.current?.click();
                   }
                 }}
-                className={`flex flex-col items-center justify-center text-center rounded-lg border border-dashed px-6 ${
-                  compact ? "py-8" : "py-12"
+                className={`flex flex-col items-center justify-center text-center rounded-lg border border-dashed px-5 ${
+                  compact ? "py-8" : "py-10 sm:py-12"
                 } transition-colors duration-150 cursor-pointer focus-visible:outline-2 focus-visible:outline-[#1D4ED8] ${
                   isDragging
                     ? "border-[#1D4ED8] bg-[#EFF6FF]"
                     : "border-[#CBD5E1] bg-[#F8FAFC] hover:border-[#94A3B8] hover:bg-[#F1F5F9]/60"
                 }`}
               >
-                <FileUp className="w-7 h-7 text-[#475569] mb-3" aria-hidden="true" />
+                <FileUp className="w-7 h-7 text-[#1D4ED8] mb-3" aria-hidden="true" />
                 <p className="text-base font-medium text-[#0F172A]">
-                  Drop one or more German worksheet images or PDFs here
+                  Tap or drop German worksheet photos or PDFs
                 </p>
-                <p className="mt-1.5 text-sm text-[#64748B]">
-                  or click to select multiple files · Textbook pages, handouts, scans, and PDFs (up
-                  to {MAX_FILES} documents)
+                <p className="mt-1.5 text-sm text-[#64748B] max-w-md">
+                  Select multiple textbook pages, handouts, or scans at once (up to {MAX_FILES}{" "}
+                  files).
                 </p>
               </div>
             ) : (
@@ -413,10 +448,10 @@ export function InputSwitcher({
                         type="button"
                         onClick={() => fileInputRef.current?.click()}
                         disabled={isAnalyzing}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#1D4ED8] hover:text-[#1E40AF] bg-white border border-[#BFDBFE] hover:bg-[#EFF6FF] rounded-md transition-colors whitespace-nowrap cursor-pointer disabled:opacity-50"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[34px] text-xs font-medium text-[#1D4ED8] hover:text-[#1E40AF] bg-white border border-[#BFDBFE] hover:bg-[#EFF6FF] rounded-md transition-colors whitespace-nowrap cursor-pointer disabled:opacity-50"
                       >
                         <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-                        Add More Files
+                        Add More
                       </button>
                     )}
 
@@ -467,7 +502,7 @@ export function InputSwitcher({
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-1 shrink-0">
+                      <div className="flex items-center gap-0.5 shrink-0">
                         {queuedFiles.length > 1 && (
                           <>
                             <button
@@ -475,7 +510,7 @@ export function InputSwitcher({
                               onClick={() => handleMoveFile(idx, -1)}
                               disabled={isAnalyzing || idx === 0}
                               aria-label={`Move ${item.file.name} up`}
-                              className="p-1.5 text-[#64748B] hover:text-[#0F172A] disabled:text-[#CBD5E1] rounded-md transition-colors cursor-pointer disabled:cursor-not-allowed"
+                              className="p-2 text-[#64748B] hover:text-[#0F172A] disabled:text-[#CBD5E1] rounded-md transition-colors cursor-pointer disabled:cursor-not-allowed"
                             >
                               <ArrowUp className="w-3.5 h-3.5" />
                             </button>
@@ -484,7 +519,7 @@ export function InputSwitcher({
                               onClick={() => handleMoveFile(idx, 1)}
                               disabled={isAnalyzing || idx === queuedFiles.length - 1}
                               aria-label={`Move ${item.file.name} down`}
-                              className="p-1.5 text-[#64748B] hover:text-[#0F172A] disabled:text-[#CBD5E1] rounded-md transition-colors cursor-pointer disabled:cursor-not-allowed"
+                              className="p-2 text-[#64748B] hover:text-[#0F172A] disabled:text-[#CBD5E1] rounded-md transition-colors cursor-pointer disabled:cursor-not-allowed"
                             >
                               <ArrowDown className="w-3.5 h-3.5" />
                             </button>
@@ -496,7 +531,7 @@ export function InputSwitcher({
                           onClick={() => handleRemoveFile(item.id)}
                           disabled={isAnalyzing}
                           aria-label={`Remove ${item.file.name}`}
-                          className="p-1.5 text-[#64748B] hover:text-[#DC2626] rounded-md transition-colors cursor-pointer disabled:opacity-50"
+                          className="p-2 text-[#64748B] hover:text-[#DC2626] rounded-md transition-colors cursor-pointer disabled:opacity-50"
                         >
                           <X className="w-4 h-4" />
                         </button>
@@ -509,44 +544,53 @@ export function InputSwitcher({
 
             {/* Multi-Document Output Mode Control (shown when 2+ files are queued) */}
             {queuedFiles.length > 1 && (
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
-                <div>
-                  <span className="block text-xs font-medium text-[#0F172A]">
-                    Multi-document study output
-                  </span>
-                  <span className="block text-xs text-[#64748B]">
-                    {multiFileMode === "combined"
-                      ? "Merge all pages into one ordered bilingual study sheet."
-                      : "Analyze each file individually and save separate sheets in Recent."}
-                  </span>
+              <div className="p-3.5 rounded-lg bg-[#F8FAFC] border border-[#E4E7EC] space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <span className="block text-xs font-semibold text-[#0F172A]">
+                      Multi-document output mode
+                    </span>
+                    <span className="block text-xs text-[#64748B] mt-0.5">
+                      {multiFileMode === "combined"
+                        ? "Merge all pages into one ordered bilingual study sheet."
+                        : "Analyze each file individually and save separate sheets in Recent."}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:inline-flex items-center gap-1 p-1 bg-[#E2E8F0]/70 rounded-lg shrink-0">
+                    <button
+                      type="button"
+                      disabled={isAnalyzing}
+                      onClick={() => setMultiFileMode("combined")}
+                      className={`px-3 py-1.5 min-h-[34px] text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                        multiFileMode === "combined"
+                          ? "bg-white text-[#0F172A] shadow-xs"
+                          : "text-[#475569] hover:text-[#0F172A]"
+                      }`}
+                    >
+                      Combine Sheet
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isAnalyzing}
+                      onClick={() => setMultiFileMode("separate")}
+                      className={`px-3 py-1.5 min-h-[34px] text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                        multiFileMode === "separate"
+                          ? "bg-white text-[#0F172A] shadow-xs"
+                          : "text-[#475569] hover:text-[#0F172A]"
+                      }`}
+                    >
+                      Separate Sheets
+                    </button>
+                  </div>
                 </div>
 
-                <div className="inline-flex items-center gap-1 p-1 bg-[#F1F5F9] rounded-lg self-start sm:self-auto shrink-0">
-                  <button
-                    type="button"
-                    disabled={isAnalyzing}
-                    onClick={() => setMultiFileMode("combined")}
-                    className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
-                      multiFileMode === "combined"
-                        ? "bg-white text-[#0F172A] shadow-xs"
-                        : "text-[#475569] hover:text-[#0F172A]"
-                    }`}
-                  >
-                    Combine into One Sheet
-                  </button>
-                  <button
-                    type="button"
-                    disabled={isAnalyzing}
-                    onClick={() => setMultiFileMode("separate")}
-                    className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
-                      multiFileMode === "separate"
-                        ? "bg-white text-[#0F172A] shadow-xs"
-                        : "text-[#475569] hover:text-[#0F172A]"
-                    }`}
-                  >
-                    Separate Sheets
-                  </button>
-                </div>
+                {multiFileMode === "combined" && queuedFiles.length > 2 && (
+                  <p className="text-xs text-[#1D4ED8] pt-2 border-t border-[#E4E7EC]">
+                    Smart batching active: your {queuedFiles.length} pages are processed 2 at a
+                    time and merged into one study sheet for fast, timeout-free results.
+                  </p>
+                )}
               </div>
             )}
           </div>
@@ -606,7 +650,7 @@ export function InputSwitcher({
             </div>
             <textarea
               id="german-source-text"
-              rows={compact ? 5 : 7}
+              rows={compact ? 5 : 6}
               value={textInput}
               onChange={(e) => {
                 setTextInput(e.target.value);
@@ -619,128 +663,173 @@ export function InputSwitcher({
           </div>
         )}
 
-        {/* Agent Deliverables & Study Focus */}
-        <div className="pt-5 border-t border-[#E4E7EC] space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-            <div>
-              <span className="block text-xs font-semibold text-[#0F172A]">
-                Agent Output Plan (German + English)
-              </span>
-              <span className="block text-xs text-[#64748B]">
-                Every generated section includes paired Deutsch and English blocks.
-              </span>
+        {/* Step 2: Agent Deliverables & Free AI Engine */}
+        <div className="pt-5 border-t border-[#E4E7EC] space-y-5">
+          <div className="space-y-3">
+            <div className="flex items-baseline gap-2">
+              <span className="font-mono text-xs font-medium text-[#1D4ED8] tabular-nums">02</span>
+              <h2 className="text-sm font-semibold text-[#0F172A]">
+                Choose what the agent creates (DE + EN)
+              </h2>
             </div>
-            <span className="text-xs font-mono text-[#64748B] whitespace-nowrap">
-              Free Gemini Model
-            </span>
-          </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-            <div className="flex items-center gap-2.5 px-3.5 py-2.5 rounded-lg border border-[#BFDBFE] bg-[#EFF6FF]/60 text-left">
-              <span className="w-4 h-4 rounded flex items-center justify-center bg-[#1D4ED8] text-white shrink-0">
-                <Check className="w-3 h-3" aria-hidden="true" />
-              </span>
-              <div className="min-w-0">
-                <span className="block text-xs font-semibold text-[#0F172A] truncate">
-                  Study Materials &amp; Q&amp;A
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div className="flex items-center gap-3 px-3.5 py-3 min-h-[54px] rounded-lg border border-[#BFDBFE] bg-[#EFF6FF]/60 text-left">
+                <span className="w-4 h-4 rounded flex items-center justify-center bg-[#1D4ED8] text-white shrink-0">
+                  <Check className="w-3 h-3" aria-hidden="true" />
                 </span>
-                <span className="block text-[11px] text-[#475569] truncate">
-                  DE + EN cards, grammar &amp; vocab
-                </span>
+                <div className="min-w-0">
+                  <span className="block text-xs font-semibold text-[#0F172A] truncate">
+                    Study Materials &amp; Q&amp;A
+                  </span>
+                  <span className="block text-[11px] text-[#475569] truncate">
+                    DE + EN cards, grammar &amp; vocab
+                  </span>
+                </div>
               </div>
-            </div>
 
-            <button
-              type="button"
-              disabled={isAnalyzing}
-              aria-pressed={includeQuizzes}
-              onClick={() => setIncludeQuizzes((prev) => !prev)}
-              className={`flex items-center gap-2.5 px-3.5 py-2.5 rounded-lg border text-left transition-colors cursor-pointer disabled:opacity-50 ${
-                includeQuizzes
-                  ? "border-[#BFDBFE] bg-[#EFF6FF]/60"
-                  : "border-[#E4E7EC] bg-[#F8FAFC] hover:border-[#CBD5E1]"
-              }`}
-            >
-              <span
-                className={`w-4 h-4 rounded flex items-center justify-center border shrink-0 ${
+              <button
+                type="button"
+                disabled={isAnalyzing}
+                aria-pressed={includeQuizzes}
+                onClick={() => setIncludeQuizzes((prev) => !prev)}
+                className={`flex items-center gap-3 px-3.5 py-3 min-h-[54px] rounded-lg border text-left transition-colors cursor-pointer disabled:opacity-50 ${
                   includeQuizzes
-                    ? "bg-[#1D4ED8] border-[#1D4ED8] text-white"
-                    : "bg-white border-[#CBD5E1]"
+                    ? "border-[#BFDBFE] bg-[#EFF6FF]/60"
+                    : "border-[#E4E7EC] bg-[#F8FAFC] hover:border-[#CBD5E1]"
                 }`}
               >
-                {includeQuizzes && <Check className="w-3 h-3" aria-hidden="true" />}
-              </span>
-              <div className="min-w-0">
-                <span className="block text-xs font-semibold text-[#0F172A] truncate">
-                  Interactive Quizzes
+                <span
+                  className={`w-4 h-4 rounded flex items-center justify-center border shrink-0 ${
+                    includeQuizzes
+                      ? "bg-[#1D4ED8] border-[#1D4ED8] text-white"
+                      : "bg-white border-[#CBD5E1]"
+                  }`}
+                >
+                  {includeQuizzes && <Check className="w-3 h-3" aria-hidden="true" />}
                 </span>
-                <span className="block text-[11px] text-[#475569] truncate">
-                  Bilingual MCQs &amp; explanations
-                </span>
-              </div>
-            </button>
+                <div className="min-w-0">
+                  <span className="block text-xs font-semibold text-[#0F172A] truncate">
+                    Interactive Quizzes
+                  </span>
+                  <span className="block text-[11px] text-[#475569] truncate">
+                    Bilingual MCQs &amp; explanations
+                  </span>
+                </div>
+              </button>
 
-            <button
-              type="button"
-              disabled={isAnalyzing}
-              aria-pressed={includeExamPaper}
-              onClick={() => setIncludeExamPaper((prev) => !prev)}
-              className={`flex items-center gap-2.5 px-3.5 py-2.5 rounded-lg border text-left transition-colors cursor-pointer disabled:opacity-50 ${
-                includeExamPaper
-                  ? "border-[#BFDBFE] bg-[#EFF6FF]/60"
-                  : "border-[#E4E7EC] bg-[#F8FAFC] hover:border-[#CBD5E1]"
-              }`}
-            >
-              <span
-                className={`w-4 h-4 rounded flex items-center justify-center border shrink-0 ${
+              <button
+                type="button"
+                disabled={isAnalyzing}
+                aria-pressed={includeExamPaper}
+                onClick={() => setIncludeExamPaper((prev) => !prev)}
+                className={`flex items-center gap-3 px-3.5 py-3 min-h-[54px] rounded-lg border text-left transition-colors cursor-pointer disabled:opacity-50 ${
                   includeExamPaper
-                    ? "bg-[#1D4ED8] border-[#1D4ED8] text-white"
-                    : "bg-white border-[#CBD5E1]"
+                    ? "border-[#BFDBFE] bg-[#EFF6FF]/60"
+                    : "border-[#E4E7EC] bg-[#F8FAFC] hover:border-[#CBD5E1]"
                 }`}
               >
-                {includeExamPaper && <Check className="w-3 h-3" aria-hidden="true" />}
-              </span>
-              <div className="min-w-0">
-                <span className="block text-xs font-semibold text-[#0F172A] truncate">
-                  Exam Question Paper
+                <span
+                  className={`w-4 h-4 rounded flex items-center justify-center border shrink-0 ${
+                    includeExamPaper
+                      ? "bg-[#1D4ED8] border-[#1D4ED8] text-white"
+                      : "bg-white border-[#CBD5E1]"
+                  }`}
+                >
+                  {includeExamPaper && <Check className="w-3 h-3" aria-hidden="true" />}
                 </span>
-                <span className="block text-[11px] text-[#475569] truncate">
-                  3-part DE + EN paper &amp; key
-                </span>
-              </div>
-            </button>
+                <div className="min-w-0">
+                  <span className="block text-xs font-semibold text-[#0F172A] truncate">
+                    Exam Question Paper
+                  </span>
+                  <span className="block text-[11px] text-[#475569] truncate">
+                    3-part DE + EN paper &amp; key
+                  </span>
+                </div>
+              </button>
 
-            <button
-              type="button"
-              disabled={isAnalyzing}
-              aria-pressed={includePresentationDeck}
-              onClick={() => setIncludePresentationDeck((prev) => !prev)}
-              className={`flex items-center gap-2.5 px-3.5 py-2.5 rounded-lg border text-left transition-colors cursor-pointer disabled:opacity-50 ${
-                includePresentationDeck
-                  ? "border-[#BFDBFE] bg-[#EFF6FF]/60"
-                  : "border-[#E4E7EC] bg-[#F8FAFC] hover:border-[#CBD5E1]"
-              }`}
-            >
-              <span
-                className={`w-4 h-4 rounded flex items-center justify-center border shrink-0 ${
+              <button
+                type="button"
+                disabled={isAnalyzing}
+                aria-pressed={includePresentationDeck}
+                onClick={() => setIncludePresentationDeck((prev) => !prev)}
+                className={`flex items-center gap-3 px-3.5 py-3 min-h-[54px] rounded-lg border text-left transition-colors cursor-pointer disabled:opacity-50 ${
                   includePresentationDeck
-                    ? "bg-[#1D4ED8] border-[#1D4ED8] text-white"
-                    : "bg-white border-[#CBD5E1]"
+                    ? "border-[#BFDBFE] bg-[#EFF6FF]/60"
+                    : "border-[#E4E7EC] bg-[#F8FAFC] hover:border-[#CBD5E1]"
                 }`}
               >
-                {includePresentationDeck && <Check className="w-3 h-3" aria-hidden="true" />}
-              </span>
-              <div className="min-w-0">
-                <span className="block text-xs font-semibold text-[#0F172A] truncate">
-                  Presentation Slides (PPTX)
+                <span
+                  className={`w-4 h-4 rounded flex items-center justify-center border shrink-0 ${
+                    includePresentationDeck
+                      ? "bg-[#1D4ED8] border-[#1D4ED8] text-white"
+                      : "bg-white border-[#CBD5E1]"
+                  }`}
+                >
+                  {includePresentationDeck && <Check className="w-3 h-3" aria-hidden="true" />}
                 </span>
-                <span className="block text-[11px] text-[#475569] truncate">
-                  16:9 bilingual deck + PDF export
-                </span>
-              </div>
-            </button>
+                <div className="min-w-0">
+                  <span className="block text-xs font-semibold text-[#0F172A] truncate">
+                    Presentation Slides (PPTX)
+                  </span>
+                  <span className="block text-[11px] text-[#475569] truncate">
+                    16:9 bilingual deck + PDF export
+                  </span>
+                </div>
+              </button>
+            </div>
           </div>
 
+          {/* Free AI Model Pool Selector */}
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#334155]">
+                <Cpu className="w-3.5 h-3.5 text-[#1D4ED8]" aria-hidden="true" />
+                Free AI Model Pool
+              </span>
+              <span className="text-[11px] text-[#64748B]">
+                Automatically switches free models if one is busy
+              </span>
+            </div>
+
+            <div
+              role="radiogroup"
+              aria-label="Free AI model selection"
+              className="grid grid-cols-1 sm:grid-cols-3 gap-2"
+            >
+              {FREE_MODEL_OPTIONS.map((opt) => {
+                const selected = modelPreference === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    disabled={isAnalyzing}
+                    onClick={() => setModelPreference(opt.id)}
+                    className={`px-3 py-2.5 rounded-lg border text-left transition-colors cursor-pointer disabled:opacity-50 ${
+                      selected
+                        ? "border-[#1D4ED8] bg-[#EFF6FF]/70"
+                        : "border-[#E4E7EC] bg-[#F8FAFC] hover:border-[#CBD5E1]"
+                    }`}
+                  >
+                    <span
+                      className={`block text-xs font-semibold ${
+                        selected ? "text-[#1D4ED8]" : "text-[#0F172A]"
+                      }`}
+                    >
+                      {opt.label}
+                    </span>
+                    <span className="block text-[11px] text-[#64748B] mt-0.5 truncate">
+                      {opt.caption}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Optional Study Focus */}
           <div>
             <label
               htmlFor="agent-study-goal"
@@ -755,8 +844,8 @@ export function InputSwitcher({
               value={studyGoal}
               onChange={(e) => setStudyGoal(e.target.value)}
               disabled={isAnalyzing}
-              placeholder="e.g., Goethe B1 exam prep, focus on dative/accusative verbs and reading comprehension"
-              className="w-full h-10 px-3.5 rounded-lg bg-[#F8FAFC] border border-[#CBD5E1] text-sm text-[#0F172A] placeholder:text-[#94A3B8] focus:bg-white focus:border-[#1D4ED8] focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]/15 transition-colors"
+              placeholder="e.g., Goethe B1 exam prep, focus on dative verbs and comprehension"
+              className="w-full h-11 px-3.5 rounded-lg bg-[#F8FAFC] border border-[#CBD5E1] text-sm text-[#0F172A] placeholder:text-[#94A3B8] focus:bg-white focus:border-[#1D4ED8] focus:outline-none focus:ring-2 focus:ring-[#1D4ED8]/15 transition-colors"
             />
           </div>
         </div>
@@ -769,35 +858,38 @@ export function InputSwitcher({
           >
             <AlertCircle className="w-4 h-4 mt-0.5 shrink-0 text-[#DC2626]" aria-hidden="true" />
             <div className="flex-1">
-              <span className="font-semibold">Agent Error: </span>
+              <span className="font-semibold">Agent Notice: </span>
               <span>{displayedError}</span>
             </div>
           </div>
         )}
 
         {/* Action Row */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pt-2">
-          <p className="text-xs text-[#64748B]">
-            Runs live in-browser with full step execution trace and one-click PDF &amp; PPTX
-            downloads.
+        <div className="flex flex-col-reverse sm:flex-row sm:items-center justify-between gap-3 pt-1">
+          <p className="text-xs text-[#64748B] leading-relaxed">
+            Live step-by-step execution trace with one-click PDF &amp; PPTX downloads.
           </p>
 
           <button
             type="submit"
             disabled={isAnalyzing}
-            className="inline-flex items-center justify-center gap-2 px-5 py-2.5 min-h-[42px] text-sm font-medium text-white bg-[#1D4ED8] hover:bg-[#1E40AF] disabled:bg-[#94A3B8] rounded-lg transition-all duration-150 whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8]"
+            className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3 min-h-[46px] text-sm font-medium text-white bg-[#1D4ED8] hover:bg-[#1E40AF] active:scale-[0.99] disabled:bg-[#94A3B8] rounded-lg transition-all duration-150 whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1D4ED8]"
           >
             {isAnalyzing ? (
               <>
-                <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
-                {analysisStatus || "Running Study Agent..."}
+                <Loader2 className="w-4 h-4 animate-spin shrink-0" aria-hidden="true" />
+                <span className="truncate max-w-[260px]">
+                  {analysisStatus || "Running Study Agent..."}
+                </span>
               </>
             ) : (
               <>
-                {activeTab === "file" && queuedFiles.length > 1
-                  ? `Run Agent on ${queuedFiles.length} Documents`
-                  : "Run Study Agent"}
-                <ArrowRight className="w-4 h-4" aria-hidden="true" />
+                <span>
+                  {activeTab === "file" && queuedFiles.length > 1
+                    ? `Run Agent on ${queuedFiles.length} Documents`
+                    : "Run Study Agent"}
+                </span>
+                <ArrowRight className="w-4 h-4 shrink-0" aria-hidden="true" />
               </>
             )}
           </button>
@@ -807,16 +899,16 @@ export function InputSwitcher({
       {/* Instant Sample Library (when not compact) */}
       {!compact && (
         <div className="mt-8 pt-6 border-t border-[#E4E7EC]">
-          <div className="flex items-baseline justify-between gap-4 mb-4">
+          <div className="flex flex-col sm:flex-row sm:items-baseline justify-between gap-1 mb-4">
             <h2 className="text-base font-semibold text-[#0F172A]">
               Or test immediately with a German study passage
             </h2>
             <span className="text-xs text-[#64748B] whitespace-nowrap">
-              Live Gemini analysis
+              Instant free AI demo
             </span>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
             {SAMPLE_PASSAGES.map((sample) => (
               <button
                 key={sample.id}

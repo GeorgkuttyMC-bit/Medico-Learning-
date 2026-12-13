@@ -99,23 +99,23 @@ export function DownloadCenterCard({
           ))}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
+        <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 shrink-0 w-full md:w-auto">
           <button
             type="button"
             disabled={isBusy || scopeDisabled}
             onClick={() => onDownloadPdf(scope, includeAnswers)}
-            className="inline-flex items-center justify-center gap-2 px-4 py-2 min-h-[40px] text-xs font-medium text-[#0F172A] bg-white border border-[#CBD5E1] hover:border-[#94A3B8] hover:bg-[#F8FAFC] disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-not-allowed"
+            className="inline-flex items-center justify-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-2 min-h-[42px] text-xs font-medium text-[#0F172A] bg-white border border-[#CBD5E1] hover:border-[#94A3B8] hover:bg-[#F8FAFC] disabled:opacity-50 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-not-allowed"
           >
             {isExportingPdf ? (
               <>
                 <Loader2 className="w-3.5 h-3.5 animate-spin text-[#1D4ED8]" aria-hidden="true" />
-                Compiling PDF...
+                <span>Compiling PDF...</span>
               </>
             ) : (
               <>
                 <FileText className="w-3.5 h-3.5 text-[#1D4ED8]" aria-hidden="true" />
-                Download PDF
-                <Download className="w-3.5 h-3.5 text-[#64748B]" aria-hidden="true" />
+                <span>Download PDF</span>
+                <Download className="w-3.5 h-3.5 text-[#64748B] hidden sm:inline" aria-hidden="true" />
               </>
             )}
           </button>
@@ -124,23 +124,23 @@ export function DownloadCenterCard({
             type="button"
             disabled={isBusy || scopeDisabled}
             onClick={() => onDownloadPptx(scope, includeAnswers, false)}
-            className="inline-flex items-center justify-center gap-2 px-4 py-2 min-h-[40px] text-xs font-medium text-white bg-[#1D4ED8] hover:bg-[#1E40AF] disabled:bg-[#94A3B8] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-not-allowed"
+            className="inline-flex items-center justify-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-2 min-h-[42px] text-xs font-medium text-white bg-[#1D4ED8] hover:bg-[#1E40AF] disabled:bg-[#94A3B8] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:cursor-not-allowed"
           >
             {isBuildingDeck ? (
               <>
                 <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
-                Slide Agent Authoring...
+                <span>Authoring Slides...</span>
               </>
             ) : isExportingPptx ? (
               <>
                 <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
-                Compiling PPTX...
+                <span>Compiling PPTX...</span>
               </>
             ) : (
               <>
                 <Presentation className="w-3.5 h-3.5" aria-hidden="true" />
-                Download PPTX
-                <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Download PPTX</span>
+                <Download className="w-3.5 h-3.5 hidden sm:inline" aria-hidden="true" />
               </>
             )}
           </button>
@@ -152,7 +152,7 @@ export function DownloadCenterCard({
         <span>
           {hasDeck
             ? `Slide Deck Agent prepared ${material.presentationDeck!.slides.length} bilingual slides (DE + EN) ready for PPTX.`
-            : "Clicking Download PPTX runs the free Slide Deck Agent (gemini-4-hydrogen) to structure paired German + English slides automatically."}
+            : "Clicking Download PPTX runs the free Gemini Slide Deck Agent to structure paired German + English slides automatically."}
         </span>
 
         {hasDeck && (

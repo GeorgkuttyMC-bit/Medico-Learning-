@@ -24,12 +24,15 @@ import {
   CEFR_DESCRIPTIONS,
   type AgentDeliverables,
   type AgentExecutionEntry,
+  type AgentModelMeta,
   type ExamPaper,
   type ExportScope,
+  type FreeModelPreference,
   type InputSourceType,
   type PresentationDeck,
   type SavedStudySession,
   type StudyMaterial,
+  type StudyQA,
   type StudyQuizQuestion,
 } from "./types/study";
 import { stopGermanSpeech } from "./utils/speech";
@@ -39,9 +42,90 @@ import { exportStudyMaterialToPptx } from "./utils/pptxExport";
 
 const STORAGE_KEY = "lesewerk_recent_sessions_v1";
 const MAX_SAVED_SESSIONS = 12;
-const FREE_MODEL_LABEL = "gemini-4-hydrogen (Free)";
+const COMBINED_CHUNK_SIZE = 2;
 
 type WorkspaceTab = "all" | "study" | "qa" | "quiz" | "exam";
+
+const CEFR_RANK: Record<string, number> = {
+  A1: 1,
+  A2: 2,
+  B1: 3,
+  B2: 4,
+  C1: 5,
+  C2: 6,
+};
+
+function formatPendingModelLabel(pref: FreeModelPreference = "auto"): string {
+  if (pref === "gemini-3.5-flash-lite") {
+    return "gemini-3.5-flash-lite (Free)";
+  }
+  if (pref === "gemini-4-hydrogen") {
+    return "gemini-4-hydrogen (Free · Auto-fallback)";
+  }
+  return "Auto Free Pool (Flash Lite -> Hydrogen 4)";
+}
+
+function formatUsedModelLabel(
+  meta?: AgentModelMeta,
+  pref: FreeModelPreference = "auto"
+): string {
+  if (!meta?.modelUsed) {
+    return formatPendingModelLabel(pref);
+  }
+  return meta.fallbackUsed
+    ? `${meta.modelUsed} (Free · Auto-failover)`
+    : `${meta.modelUsed} (Free)`;
+}
+
+function mergeChunkMaterials(chunks: StudyMaterial[], totalFiles: number): StudyMaterial {
+  if (chunks.length === 1) return chunks[0];
+
+  const allSections = chunks.flatMap((chunk) => chunk.sections || []);
+
+  // Deduplicate Q&A items while preserving order, cap at 8 cohesive questions
+  const seenQuestions = new Set<string>();
+  const mergedQa: StudyQA[] = [];
+  for (const chunk of chunks) {
+    for (const qa of chunk.qaList || []) {
+      const key = qa.questionDe.trim().toLowerCase();
+      if (!seenQuestions.has(key) && mergedQa.length < 8) {
+        seenQuestions.add(key);
+        mergedQa.push(qa);
+      }
+    }
+  }
+
+  // Pick the highest detected CEFR level across chunks
+  let bestCefr = chunks[0].cefrLevel || "B1";
+  let bestRank = CEFR_RANK[bestCefr.toUpperCase()] ?? 0;
+  for (const chunk of chunks) {
+    const candidate = (chunk.cefrLevel || "").toUpperCase();
+    const rank = CEFR_RANK[candidate] ?? 0;
+    if (rank > bestRank) {
+      bestRank = rank;
+      bestCefr = candidate;
+    }
+  }
+
+  const summaryDeParts = chunks
+    .map((c) => c.summaryDe?.trim())
+    .filter((s): s is string => Boolean(s));
+  const summaryEnParts = chunks
+    .map((c) => c.summaryEn?.trim())
+    .filter((s): s is string => Boolean(s));
+
+  const primaryTitle = chunks[0].title?.trim() || `Combined Study Pack (${totalFiles} Documents)`;
+
+  return {
+    title: primaryTitle,
+    cefrLevel: bestCefr,
+    summaryDe: summaryDeParts.slice(0, 2).join(" "),
+    summaryEn: summaryEnParts.slice(0, 2).join(" "),
+    sections: allSections,
+    qaList: mergedQa,
+    _meta: chunks[chunks.length - 1]._meta,
+  };
+}
 
 function loadRecentSessions(): SavedStudySession[] {
   try {
@@ -89,6 +173,8 @@ export default function App() {
   const [analysisStatus, setAnalysisStatus] = useState<string | null>(null);
   const [liveExecutionLog, setLiveExecutionLog] = useState<AgentExecutionEntry[]>([]);
   const liveLogRef = useRef<AgentExecutionEntry[]>([]);
+  const lastModelPrefRef = useRef<FreeModelPreference>("auto");
+  const lastSubmissionRef = useRef<(() => void) | null>(null);
 
   const [error, setError] = useState<string | null>(null);
   const [assessmentNotice, setAssessmentNotice] = useState<string | null>(null);
@@ -277,8 +363,9 @@ export default function App() {
   const postGenerateAssessments = async (
     material: StudyMaterial,
     goal?: string,
-    variationSeed?: string
-  ): Promise<{ quizList: StudyQuizQuestion[]; examPaper: ExamPaper }> => {
+    variationSeed?: string,
+    modelPreference: FreeModelPreference = "auto"
+  ): Promise<{ quizList: StudyQuizQuestion[]; examPaper: ExamPaper; _meta?: AgentModelMeta }> => {
     const response = await fetch("/api/analyze", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -289,11 +376,13 @@ export default function App() {
         sections: material.sections,
         goal: goal || undefined,
         variationSeed: variationSeed || undefined,
+        modelPreference,
       }),
     });
     const payload = await parseJsonResponse<{
       quizList?: StudyQuizQuestion[];
       examPaper?: ExamPaper;
+      _meta?: AgentModelMeta;
     }>(response);
     if (!payload.quizList || !payload.examPaper) {
       throw new Error("Could not generate complete quiz and exam paper. Please try again.");
@@ -301,13 +390,15 @@ export default function App() {
     return {
       quizList: payload.quizList,
       examPaper: payload.examPaper,
+      _meta: payload._meta,
     };
   };
 
   const postGenerateDeck = async (
     material: StudyMaterial,
-    goal?: string
-  ): Promise<PresentationDeck> => {
+    goal?: string,
+    modelPreference: FreeModelPreference = "auto"
+  ): Promise<PresentationDeck & { _meta?: AgentModelMeta }> => {
     const response = await fetch("/api/analyze", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -323,9 +414,10 @@ export default function App() {
         examTitleDe: material.examPaper?.examTitleDe,
         examTotalMarks: material.examPaper?.totalMarks,
         goal: goal || undefined,
+        modelPreference,
       }),
     });
-    const payload = await parseJsonResponse<PresentationDeck>(response);
+    const payload = await parseJsonResponse<PresentationDeck & { _meta?: AgentModelMeta }>(response);
     if (!payload.slides || !Array.isArray(payload.slides) || payload.slides.length === 0) {
       throw new Error("Could not author presentation slides. Please try again.");
     }
@@ -333,67 +425,35 @@ export default function App() {
   };
 
   /**
-   * Runs the full multi-agent pipeline (Study Agent -> Quiz & Exam Agent -> Slide Deck Agent)
-   * with live step-by-step execution trace visible on the website.
+   * Runs Agent 2 (Quiz & Exam Paper) and Agent 3 (Slide Deck) on top of extracted StudyMaterial.
    */
-  const runMultiAgentOnFormData = async (
-    formData: FormData,
-    deliverables: AgentDeliverables,
-    sourceLabel: string
+  const runPostExtractionAgents = async (
+    baseMaterial: StudyMaterial,
+    deliverables: AgentDeliverables
   ): Promise<StudyMaterial> => {
-    if (deliverables.goal) {
-      formData.append("goal", deliverables.goal);
-    }
-
-    // Agent 1: Extraction & Bilingual Study Materials Agent
-    setAnalysisStatus("Agent 1: Extracting German & English study materials...");
-    const step1 = pushExecutionStep({
-      agentName: "Study Material Agent",
-      modelOrEngine: FREE_MODEL_LABEL,
-      action: "Extract & structure bilingual study sheets",
-      status: "running",
-      summary: `Reading ${sourceLabel} and authoring paired German + English study sections and Q&A...`,
-    });
-
-    let baseMaterial: StudyMaterial;
-    try {
-      baseMaterial = await postAnalyzeMaterial(formData);
-      updateExecutionStep(step1.id, {
-        status: "completed",
-        durationMs: Date.now() - step1.startedAt,
-        summary: `Created ${baseMaterial.sections.length} bilingual study sections (CEFR ${baseMaterial.cefrLevel}) and ${baseMaterial.qaList.length} Q&A pairs.`,
-        details: [
-          `Title: ${baseMaterial.title}`,
-          `Detected Level: CEFR ${baseMaterial.cefrLevel}`,
-          `Study Sections: ${baseMaterial.sections.length} paired DE + EN cards`,
-          `Comprehension Q&A: ${baseMaterial.qaList.length} bilingual items`,
-        ],
-      });
-    } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : "Extraction failed.";
-      updateExecutionStep(step1.id, {
-        status: "error",
-        durationMs: Date.now() - step1.startedAt,
-        summary: message,
-      });
-      throw err;
-    }
-
     let finalMaterial: StudyMaterial = baseMaterial;
+    const modelPref = deliverables.modelPreference || "auto";
+    const pendingModel = formatPendingModelLabel(modelPref);
 
     // Agent 2: Quiz & Exam Paper Agent
     if (deliverables.quizzes || deliverables.examPaper) {
       setAnalysisStatus("Agent 2: Authoring bilingual quiz & exam paper...");
       const step2 = pushExecutionStep({
         agentName: "Quiz & Exam Agent",
-        modelOrEngine: FREE_MODEL_LABEL,
+        modelOrEngine: pendingModel,
         action: "Author bilingual MCQs & 3-part mock exam paper",
         status: "running",
-        summary: "Drafting German & English quiz items and a structured examination paper with marking scheme...",
+        summary:
+          "Drafting German & English quiz items and a structured examination paper with marking scheme...",
       });
 
       try {
-        const assessments = await postGenerateAssessments(baseMaterial, deliverables.goal);
+        const assessments = await postGenerateAssessments(
+          baseMaterial,
+          deliverables.goal,
+          undefined,
+          modelPref
+        );
         finalMaterial = {
           ...finalMaterial,
           quizList: deliverables.quizzes ? assessments.quizList : undefined,
@@ -401,9 +461,11 @@ export default function App() {
         };
         updateExecutionStep(step2.id, {
           status: "completed",
+          modelOrEngine: formatUsedModelLabel(assessments._meta, modelPref),
           durationMs: Date.now() - step2.startedAt,
           summary: `Authored ${assessments.quizList.length} bilingual quiz questions and a ${assessments.examPaper.totalMarks}-mark exam paper (${assessments.examPaper.parts.length} parts).`,
           details: [
+            `Model Used: ${assessments._meta?.modelUsed || "Free Gemini Pool"}`,
             `Quiz: ${assessments.quizList.length} multiple-choice questions (DE + EN)`,
             `Exam Title (DE): ${assessments.examPaper.examTitleDe}`,
             `Exam Title (EN): ${assessments.examPaper.examTitleEn}`,
@@ -427,7 +489,7 @@ export default function App() {
     } else {
       pushExecutionStep({
         agentName: "Quiz & Exam Agent",
-        modelOrEngine: FREE_MODEL_LABEL,
+        modelOrEngine: pendingModel,
         action: "Author bilingual MCQs & mock exam paper",
         status: "skipped",
         summary: "Skipped per selected output plan.",
@@ -439,23 +501,26 @@ export default function App() {
       setAnalysisStatus("Agent 3: Structuring bilingual PowerPoint slide deck...");
       const step3 = pushExecutionStep({
         agentName: "Slide Deck Agent",
-        modelOrEngine: FREE_MODEL_LABEL,
+        modelOrEngine: pendingModel,
         action: "Design bilingual 16:9 presentation slides",
         status: "running",
-        summary: "Distilling study cards, vocabulary, quiz, and exam highlights into paired DE + EN slides...",
+        summary:
+          "Distilling study cards, vocabulary, quiz, and exam highlights into paired DE + EN slides...",
       });
 
       try {
-        const deck = await postGenerateDeck(finalMaterial, deliverables.goal);
+        const deck = await postGenerateDeck(finalMaterial, deliverables.goal, modelPref);
         finalMaterial = {
           ...finalMaterial,
           presentationDeck: deck,
         };
         updateExecutionStep(step3.id, {
           status: "completed",
+          modelOrEngine: formatUsedModelLabel(deck._meta, modelPref),
           durationMs: Date.now() - step3.startedAt,
           summary: `Structured ${deck.slides.length} bilingual presentation slides ready for PPTX download.`,
           details: [
+            `Model Used: ${deck._meta?.modelUsed || "Free Gemini Pool"}`,
             `Deck Title (DE): ${deck.deckTitleDe}`,
             `Deck Title (EN): ${deck.deckTitleEn}`,
             ...deck.slides
@@ -475,7 +540,7 @@ export default function App() {
     } else {
       pushExecutionStep({
         agentName: "Slide Deck Agent",
-        modelOrEngine: FREE_MODEL_LABEL,
+        modelOrEngine: pendingModel,
         action: "Design bilingual 16:9 presentation slides",
         status: "skipped",
         summary: "Deferred — will run automatically on demand when you click Download PPTX.",
@@ -483,6 +548,63 @@ export default function App() {
     }
 
     return finalMaterial;
+  };
+
+  /**
+   * Runs the full multi-agent pipeline (Study Agent -> Quiz & Exam Agent -> Slide Deck Agent)
+   * with live step-by-step execution trace visible on the website.
+   */
+  const runMultiAgentOnFormData = async (
+    formData: FormData,
+    deliverables: AgentDeliverables,
+    sourceLabel: string
+  ): Promise<StudyMaterial> => {
+    const modelPref = deliverables.modelPreference || "auto";
+    lastModelPrefRef.current = modelPref;
+    if (deliverables.goal) {
+      formData.append("goal", deliverables.goal);
+    }
+    formData.append("modelPreference", modelPref);
+
+    // Agent 1: Extraction & Bilingual Study Materials Agent
+    setAnalysisStatus("Agent 1: Extracting German & English study materials...");
+    const step1 = pushExecutionStep({
+      agentName: "Study Material Agent",
+      modelOrEngine: formatPendingModelLabel(modelPref),
+      action: "Extract & structure bilingual study sheets",
+      status: "running",
+      summary: `Reading ${sourceLabel} and authoring paired German + English study sections and Q&A...`,
+    });
+
+    let baseMaterial: StudyMaterial;
+    try {
+      baseMaterial = await postAnalyzeMaterial(formData);
+      updateExecutionStep(step1.id, {
+        status: "completed",
+        modelOrEngine: formatUsedModelLabel(baseMaterial._meta, modelPref),
+        durationMs: Date.now() - step1.startedAt,
+        summary: `Created ${baseMaterial.sections.length} bilingual study sections (CEFR ${baseMaterial.cefrLevel}) and ${baseMaterial.qaList.length} Q&A pairs.`,
+        details: [
+          `Model Used: ${baseMaterial._meta?.modelUsed || "Free Gemini Pool"}${
+            baseMaterial._meta?.fallbackUsed ? " (Auto-failover)" : ""
+          }`,
+          `Title: ${baseMaterial.title}`,
+          `Detected Level: CEFR ${baseMaterial.cefrLevel}`,
+          `Study Sections: ${baseMaterial.sections.length} paired DE + EN cards`,
+          `Comprehension Q&A: ${baseMaterial.qaList.length} bilingual items`,
+        ],
+      });
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : "Extraction failed.";
+      updateExecutionStep(step1.id, {
+        status: "error",
+        durationMs: Date.now() - step1.startedAt,
+        summary: message,
+      });
+      throw err;
+    }
+
+    return runPostExtractionAgents(baseMaterial, deliverables);
   };
 
   const executeAgentPipeline = async (
@@ -528,6 +650,10 @@ export default function App() {
   ) => {
     if (files.length === 0) return;
 
+    const modelPref = deliverables.modelPreference || "auto";
+    lastModelPrefRef.current = modelPref;
+    lastSubmissionRef.current = () => void handleAnalyzeFiles(files, mode, deliverables);
+
     if (files.length === 1 || mode === "combined") {
       stopGermanSpeech();
       setActiveSpeechId(null);
@@ -562,10 +688,94 @@ export default function App() {
           details: preparedFiles.map((f, i) => `${i + 1}. ${f.name} (${formatKb(f.size)})`),
         });
 
-        const formData = new FormData();
-        preparedFiles.forEach((file) => formData.append("files", file));
+        let finalMaterial: StudyMaterial;
 
-        const finalMaterial = await runMultiAgentOnFormData(formData, deliverables, sourceLabel);
+        if (preparedFiles.length <= COMBINED_CHUNK_SIZE) {
+          // 1-2 files: analyze in one fast call
+          const formData = new FormData();
+          preparedFiles.forEach((file) => formData.append("files", file));
+          finalMaterial = await runMultiAgentOnFormData(formData, deliverables, sourceLabel);
+        } else {
+          // 3-6 combined files: smart 2-page batching so serverless calls stay ultra-fast and never hit 504
+          const chunks: File[][] = [];
+          for (let i = 0; i < preparedFiles.length; i += COMBINED_CHUNK_SIZE) {
+            chunks.push(preparedFiles.slice(i, i + COMBINED_CHUNK_SIZE));
+          }
+
+          const extractedChunks: StudyMaterial[] = [];
+          const skippedBatchReasons: string[] = [];
+
+          for (let batchIdx = 0; batchIdx < chunks.length; batchIdx++) {
+            const batchFiles = chunks[batchIdx];
+            const startPage = batchIdx * COMBINED_CHUNK_SIZE + 1;
+            const endPage = startPage + batchFiles.length - 1;
+            const pageRange =
+              startPage === endPage ? `Page ${startPage}` : `Pages ${startPage}–${endPage}`;
+
+            setAnalysisStatus(
+              `Batch ${batchIdx + 1}/${chunks.length}: Analyzing ${pageRange}...`
+            );
+
+            const batchStep = pushExecutionStep({
+              agentName: `Study Agent · Batch ${batchIdx + 1}/${chunks.length}`,
+              modelOrEngine: formatPendingModelLabel(modelPref),
+              action: `Extract bilingual study cards (${pageRange})`,
+              status: "running",
+              summary: `Analyzing ${batchFiles.map((f) => f.name).join(", ")}...`,
+            });
+
+            const batchForm = new FormData();
+            batchFiles.forEach((file) => batchForm.append("files", file));
+            if (deliverables.goal) {
+              batchForm.append("goal", deliverables.goal);
+            }
+            batchForm.append("modelPreference", modelPref);
+
+            try {
+              const chunkMaterial = await postAnalyzeMaterial(batchForm);
+              extractedChunks.push(chunkMaterial);
+              updateExecutionStep(batchStep.id, {
+                status: "completed",
+                modelOrEngine: formatUsedModelLabel(chunkMaterial._meta, modelPref),
+                durationMs: Date.now() - batchStep.startedAt,
+                summary: `Extracted ${chunkMaterial.sections.length} study sections & ${chunkMaterial.qaList.length} Q&A from ${pageRange}.`,
+                details: [
+                  `Model Used: ${chunkMaterial._meta?.modelUsed || "Free Gemini Pool"}${
+                    chunkMaterial._meta?.fallbackUsed ? " (Auto-failover)" : ""
+                  }`,
+                  `Topic: ${chunkMaterial.title}`,
+                  `Sections: ${chunkMaterial.sections.length} paired DE + EN cards`,
+                ],
+              });
+            } catch (batchErr: unknown) {
+              const reason =
+                batchErr instanceof Error ? batchErr.message : "Batch analysis failed.";
+              skippedBatchReasons.push(`${pageRange}: ${reason}`);
+              updateExecutionStep(batchStep.id, {
+                status: "error",
+                durationMs: Date.now() - batchStep.startedAt,
+                summary: reason,
+              });
+            }
+          }
+
+          if (extractedChunks.length === 0) {
+            throw new Error(
+              skippedBatchReasons[0] ||
+                "Could not extract study materials from these files. Please try again."
+            );
+          }
+
+          const mergedBase = mergeChunkMaterials(extractedChunks, preparedFiles.length);
+          if (skippedBatchReasons.length > 0) {
+            setAssessmentNotice(
+              `Merged ${extractedChunks.length} of ${chunks.length} batches cleanly. Notice: ${skippedBatchReasons[0]}`
+            );
+          }
+
+          finalMaterial = await runPostExtractionAgents(mergedBase, deliverables);
+        }
+
         persistSession(
           finalMaterial,
           "file",
@@ -650,6 +860,7 @@ export default function App() {
   };
 
   const handleAnalyzeUrl = (url: string, deliverables: AgentDeliverables) => {
+    lastSubmissionRef.current = () => handleAnalyzeUrl(url, deliverables);
     const formData = new FormData();
     formData.append("url", url);
     let hostname = url;
@@ -662,6 +873,7 @@ export default function App() {
   };
 
   const handleAnalyzeText = (text: string, deliverables: AgentDeliverables, label?: string) => {
+    lastSubmissionRef.current = () => handleAnalyzeText(text, deliverables, label);
     const formData = new FormData();
     formData.append("text", text);
     void executeAgentPipeline(formData, deliverables, "text", label || "Pasted German Passage");
@@ -676,10 +888,11 @@ export default function App() {
     setIsGeneratingAssessments(true);
 
     // Sync live log from active session first
+    const modelPref = lastModelPrefRef.current;
     liveLogRef.current = activeSession.executionLog ?? liveLogRef.current;
     const step = pushExecutionStep({
       agentName: "Quiz & Exam Agent",
-      modelOrEngine: FREE_MODEL_LABEL,
+      modelOrEngine: formatPendingModelLabel(modelPref),
       action: "Generate fresh quiz & exam question paper",
       status: "running",
       summary: "Authoring a new set of bilingual quiz questions and a 3-part mock exam paper...",
@@ -690,15 +903,18 @@ export default function App() {
       const assessments = await postGenerateAssessments(
         activeSession.material,
         activeSession.goal,
-        variationSeed
+        variationSeed,
+        modelPref
       );
       updateExecutionStep(
         step.id,
         {
           status: "completed",
+          modelOrEngine: formatUsedModelLabel(assessments._meta, modelPref),
           durationMs: Date.now() - step.startedAt,
           summary: `Generated fresh ${assessments.quizList.length}-question quiz and ${assessments.examPaper.totalMarks}-mark exam paper.`,
           details: [
+            `Model Used: ${assessments._meta?.modelUsed || "Free Gemini Pool"}`,
             `Exam Title (DE): ${assessments.examPaper.examTitleDe}`,
             `Exam Title (EN): ${assessments.examPaper.examTitleEn}`,
           ],
@@ -811,10 +1027,11 @@ export default function App() {
     const needsAiDeck = (scope === "all" || scope === "study") && (!deckToUse || forceRebuildDeck);
 
     if (needsAiDeck) {
+      const modelPref = lastModelPrefRef.current;
       setIsBuildingDeck(true);
       const deckStep = pushExecutionStep({
         agentName: "Slide Deck Agent",
-        modelOrEngine: FREE_MODEL_LABEL,
+        modelOrEngine: formatPendingModelLabel(modelPref),
         action: forceRebuildDeck
           ? "Rebuild bilingual presentation slide blueprint"
           : "Author bilingual presentation slide blueprint",
@@ -823,14 +1040,21 @@ export default function App() {
       });
 
       try {
-        deckToUse = await postGenerateDeck(activeSession.material, activeSession.goal);
+        const deckRes = await postGenerateDeck(
+          activeSession.material,
+          activeSession.goal,
+          modelPref
+        );
+        deckToUse = deckRes;
         updateExecutionStep(
           deckStep.id,
           {
             status: "completed",
+            modelOrEngine: formatUsedModelLabel(deckRes._meta, modelPref),
             durationMs: Date.now() - deckStep.startedAt,
             summary: `Authored ${deckToUse.slides.length} bilingual presentation slides (DE + EN).`,
             details: [
+              `Model Used: ${deckRes._meta?.modelUsed || "Free Gemini Pool"}`,
               `Deck Title (DE): ${deckToUse.deckTitleDe}`,
               `Deck Title (EN): ${deckToUse.deckTitleEn}`,
               ...deckToUse.slides
@@ -1051,6 +1275,11 @@ export default function App() {
                     entries={displayedExecutionEntries}
                     isRunning={isAnyAgentRunning}
                     defaultExpanded={true}
+                    onRetry={
+                      lastSubmissionRef.current
+                        ? () => lastSubmissionRef.current?.()
+                        : undefined
+                    }
                   />
                 )}
               </>
@@ -1270,50 +1499,57 @@ export default function App() {
                     <AgentExecutionPanel
                       entries={displayedExecutionEntries}
                       isRunning={isAnyAgentRunning}
-                      defaultExpanded={true}
+                      defaultExpanded={isAnyAgentRunning}
                     />
                   )}
 
-                  {/* Deliverable Focus Tabs */}
-                  <div className="flex flex-wrap items-center justify-between gap-3 no-print">
-                    <div
-                      role="tablist"
-                      aria-label="Study package sections"
-                      className="inline-flex flex-wrap items-center gap-1 p-1 bg-[#E2E8F0]/60 rounded-lg"
-                    >
-                      {(
-                        [
-                          { id: "all", label: "Complete Pack" },
-                          { id: "study", label: `Study Cards (${activeMaterial.sections.length})` },
-                          { id: "qa", label: `Q&A (${activeMaterial.qaList.length})` },
-                          {
-                            id: "quiz",
-                            label: hasQuiz ? `Quiz (${activeMaterial.quizList?.length})` : "Quiz",
-                          },
-                          {
-                            id: "exam",
-                            label:
-                              hasExamPaper && activeMaterial.examPaper
-                                ? `Exam Paper (${activeMaterial.examPaper.totalMarks} pts)`
-                                : "Exam Paper",
-                          },
-                        ] as const
-                      ).map((tab) => (
-                        <button
-                          key={tab.id}
-                          type="button"
-                          role="tab"
-                          aria-selected={workspaceTab === tab.id}
-                          onClick={() => setWorkspaceTab(tab.id)}
-                          className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
-                            workspaceTab === tab.id
-                              ? "bg-white text-[#0F172A] shadow-xs"
-                              : "text-[#475569] hover:text-[#0F172A]"
-                          }`}
-                        >
-                          {tab.label}
-                        </button>
-                      ))}
+                  {/* Deliverable Focus Tabs (clean horizontal scroll on mobile) */}
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 no-print">
+                    <div className="overflow-x-auto -mx-1 px-1 pb-1 sm:pb-0">
+                      <div
+                        role="tablist"
+                        aria-label="Study package sections"
+                        className="inline-flex items-center gap-1 p-1 bg-[#E2E8F0]/60 rounded-lg"
+                      >
+                        {(
+                          [
+                            { id: "all", label: "Complete Pack" },
+                            {
+                              id: "study",
+                              label: `Study Cards (${activeMaterial.sections.length})`,
+                            },
+                            { id: "qa", label: `Q&A (${activeMaterial.qaList.length})` },
+                            {
+                              id: "quiz",
+                              label: hasQuiz
+                                ? `Quiz (${activeMaterial.quizList?.length})`
+                                : "Quiz",
+                            },
+                            {
+                              id: "exam",
+                              label:
+                                hasExamPaper && activeMaterial.examPaper
+                                  ? `Exam Paper (${activeMaterial.examPaper.totalMarks} pts)`
+                                  : "Exam Paper",
+                            },
+                          ] as const
+                        ).map((tab) => (
+                          <button
+                            key={tab.id}
+                            type="button"
+                            role="tab"
+                            aria-selected={workspaceTab === tab.id}
+                            onClick={() => setWorkspaceTab(tab.id)}
+                            className={`px-3 py-2 min-h-[38px] text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                              workspaceTab === tab.id
+                                ? "bg-white text-[#0F172A] shadow-xs"
+                                : "text-[#475569] hover:text-[#0F172A]"
+                            }`}
+                          >
+                            {tab.label}
+                          </button>
+                        ))}
+                      </div>
                     </div>
 
                     {(!hasQuiz || !hasExamPaper) && (

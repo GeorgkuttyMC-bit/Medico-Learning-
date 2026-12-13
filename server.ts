@@ -89,6 +89,10 @@ async function createApp() {
             goal: typeof req.body.goal === "string" ? req.body.goal : undefined,
             variationSeed:
               typeof req.body.variationSeed === "string" ? req.body.variationSeed : undefined,
+            modelPreference:
+              typeof req.body.modelPreference === "string"
+                ? req.body.modelPreference
+                : undefined,
           });
           res.json(data);
           return;
@@ -108,6 +112,10 @@ async function createApp() {
             examTotalMarks:
               typeof req.body.examTotalMarks === "number" ? req.body.examTotalMarks : undefined,
             goal: typeof req.body.goal === "string" ? req.body.goal : undefined,
+            modelPreference:
+              typeof req.body.modelPreference === "string"
+                ? req.body.modelPreference
+                : undefined,
           });
           res.json(data);
           return;
@@ -129,12 +137,15 @@ async function createApp() {
         const url = typeof req.body?.url === "string" ? req.body.url : undefined;
         const text = typeof req.body?.text === "string" ? req.body.text : undefined;
         const goal = typeof req.body?.goal === "string" ? req.body.goal : undefined;
+        const modelPreference =
+          typeof req.body?.modelPreference === "string" ? req.body.modelPreference : undefined;
 
         const data = await analyzeEducationalInput({
           files: normalizedFiles,
           url,
           text,
           goal,
+          modelPreference,
         });
 
         res.json(data);

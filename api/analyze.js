@@ -1,9 +1,13 @@
-import { GoogleGenAI, Type } from "@google/genai";
+import { GoogleGenAI, ThinkingLevel, Type } from "@google/genai";
 
 export const maxDuration = 60;
 
-// Free-tier Gemini model (gemini-4-hydrogen)
-const MODEL_NAME = "gemini-4-hydrogen";
+// All available free-tier Gemini models in priority order
+const FREE_MODELS = {
+  FLASH_LITE: "gemini-3.5-flash-lite",
+  HYDROGEN: "gemini-4-hydrogen",
+};
+
 const MAX_FILE_BYTES = 15 * 1024 * 1024; // 15 MB per file
 const MAX_FILES = 6;
 const MAX_TOTAL_BYTES = 35 * 1024 * 1024; // 35 MB combined
@@ -353,6 +357,85 @@ function sanitizeGoal(goal) {
   return goal.replace(/[\r\n]+/g, " ").trim().slice(0, MAX_GOAL_CHARS);
 }
 
+function sanitizeModelPreference(pref) {
+  if (pref === FREE_MODELS.FLASH_LITE || pref === FREE_MODELS.HYDROGEN || pref === "auto") {
+    return pref;
+  }
+  return "auto";
+}
+
+function getOrderedFreeModels(preference) {
+  if (preference === FREE_MODELS.HYDROGEN) {
+    return [FREE_MODELS.HYDROGEN, FREE_MODELS.FLASH_LITE];
+  }
+  return [FREE_MODELS.FLASH_LITE, FREE_MODELS.HYDROGEN];
+}
+
+function getModelThinkingConfig(model) {
+  if (model === FREE_MODELS.HYDROGEN) {
+    return { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } };
+  }
+  return {};
+}
+
+async function runWithTimeout(promise, timeoutMs, label) {
+  let timer;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise((_, reject) => {
+        timer = setTimeout(() => {
+          const err = new Error(`${label} timed out after ${Math.round(timeoutMs / 1000)}s`);
+          err.status = 504;
+          reject(err);
+        }, timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+async function runWithFreeModelPool(preference, executor, perModelTimeoutMs = 42000) {
+  const models = getOrderedFreeModels(preference);
+  const attemptedModels = [];
+  let lastError;
+
+  for (let i = 0; i < models.length; i++) {
+    const model = models[i];
+    attemptedModels.push(model);
+    try {
+      const result = await runWithTimeout(
+        executor(model),
+        i === 0 && models.length > 1 ? Math.min(perModelTimeoutMs, 34000) : perModelTimeoutMs,
+        model
+      );
+      return {
+        ...result,
+        _meta: {
+          modelUsed: model,
+          attemptedModels,
+          fallbackUsed: i > 0,
+        },
+      };
+    } catch (error) {
+      lastError = error;
+      if (error instanceof RequestValidationError) {
+        throw error;
+      }
+      const status = error && typeof error === "object" ? error.status : undefined;
+      const msg = error instanceof Error ? error.message : "";
+      const isAuthFailure =
+        status === 403 || msg.includes("PERMISSION_DENIED") || msg.includes("API_KEY_INVALID");
+      if (isAuthFailure || i === models.length - 1) {
+        throw error;
+      }
+    }
+  }
+
+  throw lastError;
+}
+
 function isBlockedHostname(hostname) {
   const normalized = hostname.toLowerCase().replace(/^\[|\]$/g, "");
   if (
@@ -508,6 +591,7 @@ async function handleGenerateAssessments(body) {
   const sections = Array.isArray(body?.sections) ? body.sections : [];
   const safeGoal = sanitizeGoal(body?.goal);
   const variationSeed = typeof body?.variationSeed === "string" ? body.variationSeed : "";
+  const modelPref = sanitizeModelPreference(body?.modelPreference);
 
   if (!title || sections.length === 0) {
     throw new RequestValidationError(
@@ -552,19 +636,21 @@ async function handleGenerateAssessments(body) {
     .filter(Boolean)
     .join("\n");
 
-  const response = await withRetry(() =>
-    ai.models.generateContent({
-      model: MODEL_NAME,
-      contents: prompt,
-      config: {
-        systemInstruction: ASSESSMENT_AGENT_INSTRUCTION,
-        responseMimeType: "application/json",
-        responseSchema: assessmentSchema,
-      },
-    })
-  );
-
-  return parseJsonResponse(response.text);
+  return runWithFreeModelPool(modelPref, async (model) => {
+    const response = await withRetry(() =>
+      ai.models.generateContent({
+        model,
+        contents: prompt,
+        config: {
+          systemInstruction: ASSESSMENT_AGENT_INSTRUCTION,
+          responseMimeType: "application/json",
+          responseSchema: assessmentSchema,
+          ...getModelThinkingConfig(model),
+        },
+      })
+    );
+    return parseJsonResponse(response.text);
+  });
 }
 
 async function handleGenerateDeck(body) {
@@ -574,6 +660,7 @@ async function handleGenerateDeck(body) {
   const summaryEn = typeof body?.summaryEn === "string" ? body.summaryEn : "";
   const sections = Array.isArray(body?.sections) ? body.sections : [];
   const safeGoal = sanitizeGoal(body?.goal);
+  const modelPref = sanitizeModelPreference(body?.modelPreference);
 
   if (!title || sections.length === 0) {
     throw new RequestValidationError(
@@ -626,19 +713,21 @@ async function handleGenerateDeck(body) {
     .filter(Boolean)
     .join("\n");
 
-  const response = await withRetry(() =>
-    ai.models.generateContent({
-      model: MODEL_NAME,
-      contents: prompt,
-      config: {
-        systemInstruction: DECK_AGENT_INSTRUCTION,
-        responseMimeType: "application/json",
-        responseSchema: presentationDeckSchema,
-      },
-    })
-  );
-
-  return parseJsonResponse(response.text);
+  return runWithFreeModelPool(modelPref, async (model) => {
+    const response = await withRetry(() =>
+      ai.models.generateContent({
+        model,
+        contents: prompt,
+        config: {
+          systemInstruction: DECK_AGENT_INSTRUCTION,
+          responseMimeType: "application/json",
+          responseSchema: presentationDeckSchema,
+          ...getModelThinkingConfig(model),
+        },
+      })
+    );
+    return parseJsonResponse(response.text);
+  });
 }
 
 export function GET() {
@@ -670,9 +759,13 @@ export async function POST(request) {
     const urlValue = formData.get("url");
     const textValue = formData.get("text");
     const goalValue = formData.get("goal");
+    const modelPrefValue = formData.get("modelPreference");
     const rawUrl = typeof urlValue === "string" ? urlValue.trim() : "";
     const rawText = typeof textValue === "string" ? textValue.trim() : "";
     const safeGoal = sanitizeGoal(typeof goalValue === "string" ? goalValue : "");
+    const modelPref = sanitizeModelPreference(
+      typeof modelPrefValue === "string" ? modelPrefValue : "auto"
+    );
     const goalAddendum = safeGoal ? `\n\nStudent Study / Exam Focus: ${safeGoal}` : "";
 
     if (rawEntries.length === 0 && !rawUrl && !rawText) {
@@ -735,76 +828,87 @@ export async function POST(request) {
         });
       }
 
-      const response = await withRetry(() =>
-        ai.models.generateContent({
-          model: MODEL_NAME,
-          contents: { parts },
-          config: {
-            systemInstruction: STUDY_AGENT_INSTRUCTION,
-            responseMimeType: "application/json",
-            responseSchema: studyMaterialSchema,
-          },
-        })
-      );
+      const result = await runWithFreeModelPool(modelPref, async (model) => {
+        const response = await withRetry(() =>
+          ai.models.generateContent({
+            model,
+            contents: { parts },
+            config: {
+              systemInstruction: STUDY_AGENT_INSTRUCTION,
+              responseMimeType: "application/json",
+              responseSchema: studyMaterialSchema,
+              ...getModelThinkingConfig(model),
+            },
+          })
+        );
+        return parseJsonResponse(response.text);
+      });
 
-      return jsonResponse(parseJsonResponse(response.text), 200);
+      return jsonResponse(result, 200);
     }
 
     if (rawUrl) {
       const safeUrl = validatePublicUrl(rawUrl);
 
-      try {
-        const response = await withRetry(() =>
-          ai.models.generateContent({
-            model: MODEL_NAME,
-            contents: `${BASE_STUDY_PROMPT}${goalAddendum}\n\nAnalyze the German educational content at this URL: ${safeUrl}`,
-            config: {
-              systemInstruction: STUDY_AGENT_INSTRUCTION,
-              responseMimeType: "application/json",
-              responseSchema: studyMaterialSchema,
-              tools: [{ urlContext: {} }],
-            },
-          })
-        );
-
-        return jsonResponse(parseJsonResponse(response.text), 200);
-      } catch (urlStepErr) {
-        const status = urlStepErr && typeof urlStepErr === "object" ? urlStepErr.status : undefined;
-        if (status !== 400) {
-          throw urlStepErr;
-        }
-
-        const extracted = await withRetry(() =>
-          ai.models.generateContent({
-            model: MODEL_NAME,
-            contents: `Read the German educational article or study page at ${safeUrl} and extract the full German title and main German educational text accurately without summarizing away key details.`,
-            config: {
-              tools: [{ urlContext: {} }],
-            },
-          })
-        );
-
-        const extractedText = extracted.text?.trim();
-        if (!extractedText) {
-          throw new Error(
-            "Could not retrieve readable text from that URL. Try pasting the text or uploading a screenshot/PDF."
+      const result = await runWithFreeModelPool(modelPref, async (model) => {
+        try {
+          const response = await withRetry(() =>
+            ai.models.generateContent({
+              model,
+              contents: `${BASE_STUDY_PROMPT}${goalAddendum}\n\nAnalyze the German educational content at this URL: ${safeUrl}`,
+              config: {
+                systemInstruction: STUDY_AGENT_INSTRUCTION,
+                responseMimeType: "application/json",
+                responseSchema: studyMaterialSchema,
+                tools: [{ urlContext: {} }],
+                ...getModelThinkingConfig(model),
+              },
+            })
           );
+
+          return parseJsonResponse(response.text);
+        } catch (urlStepErr) {
+          const status = urlStepErr && typeof urlStepErr === "object" ? urlStepErr.status : undefined;
+          if (status !== 400) {
+            throw urlStepErr;
+          }
+
+          const extracted = await withRetry(() =>
+            ai.models.generateContent({
+              model,
+              contents: `Read the German educational article or study page at ${safeUrl} and extract the full German title and main German educational text accurately without summarizing away key details.`,
+              config: {
+                tools: [{ urlContext: {} }],
+                ...getModelThinkingConfig(model),
+              },
+            })
+          );
+
+          const extractedText = extracted.text?.trim();
+          if (!extractedText) {
+            throw new Error(
+              "Could not retrieve readable text from that URL. Try pasting the text or uploading a screenshot/PDF."
+            );
+          }
+
+          const structured = await withRetry(() =>
+            ai.models.generateContent({
+              model,
+              contents: `${BASE_STUDY_PROMPT}${goalAddendum}\n\nSource URL: ${safeUrl}\n\nExtracted Content:\n${extractedText}`,
+              config: {
+                systemInstruction: STUDY_AGENT_INSTRUCTION,
+                responseMimeType: "application/json",
+                responseSchema: studyMaterialSchema,
+                ...getModelThinkingConfig(model),
+              },
+            })
+          );
+
+          return parseJsonResponse(structured.text);
         }
+      });
 
-        const structured = await withRetry(() =>
-          ai.models.generateContent({
-            model: MODEL_NAME,
-            contents: `${BASE_STUDY_PROMPT}${goalAddendum}\n\nSource URL: ${safeUrl}\n\nExtracted Content:\n${extractedText}`,
-            config: {
-              systemInstruction: STUDY_AGENT_INSTRUCTION,
-              responseMimeType: "application/json",
-              responseSchema: studyMaterialSchema,
-            },
-          })
-        );
-
-        return jsonResponse(parseJsonResponse(structured.text), 200);
-      }
+      return jsonResponse(result, 200);
     }
 
     if (rawText.length > MAX_TEXT_CHARS) {
@@ -813,19 +917,23 @@ export async function POST(request) {
       );
     }
 
-    const response = await withRetry(() =>
-      ai.models.generateContent({
-        model: MODEL_NAME,
-        contents: `${BASE_STUDY_PROMPT}${goalAddendum}\n\nGerman Passage:\n${rawText}`,
-        config: {
-          systemInstruction: STUDY_AGENT_INSTRUCTION,
-          responseMimeType: "application/json",
-          responseSchema: studyMaterialSchema,
-        },
-      })
-    );
+    const result = await runWithFreeModelPool(modelPref, async (model) => {
+      const response = await withRetry(() =>
+        ai.models.generateContent({
+          model,
+          contents: `${BASE_STUDY_PROMPT}${goalAddendum}\n\nGerman Passage:\n${rawText}`,
+          config: {
+            systemInstruction: STUDY_AGENT_INSTRUCTION,
+            responseMimeType: "application/json",
+            responseSchema: studyMaterialSchema,
+            ...getModelThinkingConfig(model),
+          },
+        })
+      );
+      return parseJsonResponse(response.text);
+    });
 
-    return jsonResponse(parseJsonResponse(response.text), 200);
+    return jsonResponse(result, 200);
   } catch (error) {
     const formatted = formatApiError(error);
     return jsonResponse({ error: formatted.message }, formatted.status);
