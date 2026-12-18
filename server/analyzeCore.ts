@@ -1,16 +1,22 @@
-import { GoogleGenAI, ThinkingLevel, Type, type Schema } from "@google/genai";
+import { GoogleGenAI } from "@google/genai";
 
-// All available free-tier Gemini models in priority order:
-// 1. gemini-3.5-flash-lite: ultra-fast multimodal + JSON + urlContext (~1-4s, prevents 504 timeouts)
-// 2. gemini-4-hydrogen: deeper Gemini 4 free-tier model (configured with ThinkingLevel.LOW for fast latency)
+// Free-tier Gemini models in priority order:
+// 1. gemini-3.1-flash-lite: ultra-fast (~0.6-3s) multimodal + JSON + Malayalam + url_context
+// 2. gemini-3.5-flash-lite: fast secondary free-tier model (~1-9s)
+// 3. gemini-4-hydrogen: deeper Gemini 4 free-tier model (thinking_level: "low" on Interactions API)
 export const FREE_MODELS = {
+  FLASH_LITE_31: "gemini-3.1-flash-lite",
   FLASH_LITE: "gemini-3.5-flash-lite",
   HYDROGEN: "gemini-4-hydrogen",
 } as const;
 
-export type FreeModelPreference = "auto" | "gemini-3.5-flash-lite" | "gemini-4-hydrogen";
+export type FreeModelPreference =
+  | "auto"
+  | "gemini-3.1-flash-lite"
+  | "gemini-3.5-flash-lite"
+  | "gemini-4-hydrogen";
 
-export const MODEL_NAME = FREE_MODELS.FLASH_LITE;
+export const MODEL_NAME = FREE_MODELS.FLASH_LITE_31;
 export const MAX_FILE_BYTES = 15 * 1024 * 1024; // 15 MB per file
 export const MAX_FILES = 6;
 export const MAX_TOTAL_BYTES = 35 * 1024 * 1024; // 35 MB combined per request
@@ -40,238 +46,230 @@ export class RequestValidationError extends Error {
   }
 }
 
-export const studyMaterialSchema: Schema = {
-  type: Type.OBJECT,
+type JsonSchema = Record<string, unknown>;
+
+// --- Fast Bilingual (DE + EN) Schemas ---
+// Splitting DE+EN extraction from Malayalam localization prevents Malayalam Unicode
+// token bloat from pushing a single serverless call past timeout limits.
+
+const studyMaterialSchema: JsonSchema = {
+  type: "object",
   properties: {
     title: {
-      type: Type.STRING,
+      type: "string",
       description:
         "Concise German title of the educational material (with brief English subtitle if helpful).",
     },
     cefrLevel: {
-      type: Type.STRING,
+      type: "string",
       description: "Detected CEFR German proficiency level: A1, A2, B1, B2, C1, or C2.",
     },
     summaryDe: {
-      type: Type.STRING,
+      type: "string",
       description: "A concise 1-2 sentence overview of the topic written in clear German.",
     },
     summaryEn: {
-      type: Type.STRING,
+      type: "string",
       description: "English translation of the concise overview.",
     },
-    summaryMl: {
-      type: Type.STRING,
-      description:
-        "Natural, clear Malayalam (മലയാളം) translation of the concise overview written in Malayalam script.",
-    },
     sections: {
-      type: Type.ARRAY,
+      type: "array",
       description: "Logical study sections extracted from the source material.",
       items: {
-        type: Type.OBJECT,
+        type: "object",
         properties: {
           germanText: {
-            type: Type.STRING,
+            type: "string",
             description: "The original or faithfully extracted German text for this section.",
           },
           englishTranslation: {
-            type: Type.STRING,
+            type: "string",
             description: "Accurate, natural English translation of germanText.",
           },
-          malayalamTranslation: {
-            type: Type.STRING,
-            description:
-              "Accurate, natural Malayalam (മലയാളം) translation of germanText written in Malayalam script.",
-          },
           germanExplanation: {
-            type: Type.STRING,
+            type: "string",
             description:
-              "Clear, student-friendly explanation of the key concept or grammar in simple German.",
+              "Clear, student-friendly 1-2 sentence explanation of the key concept or grammar in simple German.",
           },
           englishExplanation: {
-            type: Type.STRING,
-            description: "English meaning of the German explanation.",
-          },
-          malayalamExplanation: {
-            type: Type.STRING,
-            description:
-              "Clear, student-friendly Malayalam (മലയാളം) meaning of the explanation written in Malayalam script.",
+            type: "string",
+            description: "English meaning of the German explanation (1-2 crisp sentences).",
           },
           keyVocabulary: {
-            type: Type.ARRAY,
+            type: "array",
             description:
-              "2 to 4 notable German words or expressions from this section with English and Malayalam meanings and brief grammar notes (e.g. article/plural or verb tense).",
+              "2 to 4 notable German words or expressions from this section with English meanings and brief grammar notes.",
             items: {
-              type: Type.OBJECT,
+              type: "object",
               properties: {
-                termDe: { type: Type.STRING },
-                termEn: { type: Type.STRING },
-                termMl: {
-                  type: Type.STRING,
-                  description: "Malayalam (മലയാളം) meaning of the German term.",
-                },
-                note: { type: Type.STRING },
+                termDe: { type: "string" },
+                termEn: { type: "string" },
+                note: { type: "string" },
               },
-              required: ["termDe", "termEn", "termMl", "note"],
+              required: ["termDe", "termEn", "note"],
             },
           },
         },
         required: [
           "germanText",
           "englishTranslation",
-          "malayalamTranslation",
           "germanExplanation",
           "englishExplanation",
-          "malayalamExplanation",
           "keyVocabulary",
         ],
       },
     },
     qaList: {
-      type: Type.ARRAY,
-      description:
-        "3 to 6 comprehension questions and model answers in German, English, and Malayalam.",
+      type: "array",
+      description: "3 to 5 comprehension questions and model answers in German and English.",
       items: {
-        type: Type.OBJECT,
+        type: "object",
         properties: {
-          questionDe: { type: Type.STRING },
-          questionEn: { type: Type.STRING },
-          questionMl: {
-            type: Type.STRING,
-            description: "Malayalam (മലയാളം) translation of the question.",
-          },
-          answerDe: { type: Type.STRING },
-          answerEn: { type: Type.STRING },
-          answerMl: {
-            type: Type.STRING,
-            description: "Malayalam (മലയാളം) translation of the model answer.",
-          },
+          questionDe: { type: "string" },
+          questionEn: { type: "string" },
+          answerDe: { type: "string" },
+          answerEn: { type: "string" },
         },
-        required: [
-          "questionDe",
-          "questionEn",
-          "questionMl",
-          "answerDe",
-          "answerEn",
-          "answerMl",
-        ],
+        required: ["questionDe", "questionEn", "answerDe", "answerEn"],
       },
     },
   },
-  required: ["title", "cefrLevel", "summaryDe", "summaryEn", "summaryMl", "sections", "qaList"],
+  required: ["title", "cefrLevel", "summaryDe", "summaryEn", "sections", "qaList"],
 };
 
-export const assessmentSchema: Schema = {
-  type: Type.OBJECT,
+const studyMalayalamSchema: JsonSchema = {
+  type: "object",
+  properties: {
+    summaryMl: {
+      type: "string",
+      description: "Natural Malayalam (മലയാളം) translation of summaryEn in Malayalam script.",
+    },
+    sectionsMl: {
+      type: "array",
+      description: "Malayalam translations aligned 1:1 with the input sections array.",
+      items: {
+        type: "object",
+        properties: {
+          malayalamTranslation: { type: "string" },
+          malayalamExplanation: { type: "string" },
+          termsMl: {
+            type: "array",
+            items: { type: "string" },
+            description: "Malayalam meanings aligned 1:1 with termsEn.",
+          },
+        },
+        required: ["malayalamTranslation", "malayalamExplanation", "termsMl"],
+      },
+    },
+    qaMl: {
+      type: "array",
+      description: "Malayalam translations aligned 1:1 with the input qa array.",
+      items: {
+        type: "object",
+        properties: {
+          questionMl: { type: "string" },
+          answerMl: { type: "string" },
+        },
+        required: ["questionMl", "answerMl"],
+      },
+    },
+  },
+  required: ["summaryMl", "sectionsMl", "qaMl"],
+};
+
+const assessmentSchema: JsonSchema = {
+  type: "object",
   properties: {
     quizList: {
-      type: Type.ARRAY,
+      type: "array",
       description:
-        "5 to 6 multiple-choice quiz questions directly based on the source content, vocabulary, and grammar in German, English, and Malayalam.",
+        "5 multiple-choice quiz questions directly based on the source content, vocabulary, and grammar in German and English.",
       items: {
-        type: Type.OBJECT,
+        type: "object",
         properties: {
-          questionDe: { type: Type.STRING },
-          questionEn: { type: Type.STRING },
-          questionMl: { type: Type.STRING },
+          questionDe: { type: "string" },
+          questionEn: { type: "string" },
           options: {
-            type: Type.ARRAY,
-            description:
-              "Exactly 4 concise answer choices in German with English and Malayalam translations.",
+            type: "array",
+            description: "Exactly 4 concise answer choices in German with English translations.",
             items: {
-              type: Type.OBJECT,
+              type: "object",
               properties: {
-                textDe: { type: Type.STRING },
-                textEn: { type: Type.STRING },
-                textMl: { type: Type.STRING },
+                textDe: { type: "string" },
+                textEn: { type: "string" },
               },
-              required: ["textDe", "textEn", "textMl"],
+              required: ["textDe", "textEn"],
             },
           },
           correctIndex: {
-            type: Type.INTEGER,
+            type: "integer",
             description: "Zero-based index (0, 1, 2, or 3) of the single correct option.",
           },
           explanationDe: {
-            type: Type.STRING,
-            description: "Brief explanation in German of why the correct choice is right.",
+            type: "string",
+            description: "Brief 1-sentence explanation in German of why the correct choice is right.",
           },
           explanationEn: {
-            type: Type.STRING,
+            type: "string",
             description: "English translation of the quiz answer explanation.",
-          },
-          explanationMl: {
-            type: Type.STRING,
-            description: "Malayalam (മലയാളം) translation of the quiz answer explanation.",
           },
         },
         required: [
           "questionDe",
           "questionEn",
-          "questionMl",
           "options",
           "correctIndex",
           "explanationDe",
           "explanationEn",
-          "explanationMl",
         ],
       },
     },
     examPaper: {
-      type: Type.OBJECT,
+      type: "object",
       description:
-        "A complete structured German-English-Malayalam mock examination paper based strictly on the study content.",
+        "A complete structured German-English mock examination paper based strictly on the study content.",
       properties: {
-        examTitleDe: { type: Type.STRING },
-        examTitleEn: { type: Type.STRING },
-        examTitleMl: { type: Type.STRING },
-        instructionsDe: { type: Type.STRING },
-        instructionsEn: { type: Type.STRING },
-        instructionsMl: { type: Type.STRING },
-        durationMinutes: { type: Type.INTEGER },
-        totalMarks: { type: Type.INTEGER },
+        examTitleDe: { type: "string" },
+        examTitleEn: { type: "string" },
+        instructionsDe: { type: "string" },
+        instructionsEn: { type: "string" },
+        durationMinutes: { type: "integer" },
+        totalMarks: { type: "integer" },
         parts: {
-          type: Type.ARRAY,
+          type: "array",
           description:
             "3 exam sections: Part 1 Reading Comprehension (Leseverständnis), Part 2 Vocabulary & Grammar (Wortschatz & Grammatik), and Part 3 Written Response (Schriftlicher Ausdruck).",
           items: {
-            type: Type.OBJECT,
+            type: "object",
             properties: {
-              partTitleDe: { type: Type.STRING },
-              partTitleEn: { type: Type.STRING },
-              partTitleMl: { type: Type.STRING },
-              instructionsDe: { type: Type.STRING },
-              instructionsEn: { type: Type.STRING },
-              instructionsMl: { type: Type.STRING },
-              marks: { type: Type.INTEGER },
+              partTitleDe: { type: "string" },
+              partTitleEn: { type: "string" },
+              instructionsDe: { type: "string" },
+              instructionsEn: { type: "string" },
+              marks: { type: "integer" },
               questions: {
-                type: Type.ARRAY,
+                type: "array",
                 items: {
-                  type: Type.OBJECT,
+                  type: "object",
                   properties: {
-                    promptDe: { type: Type.STRING },
-                    promptEn: { type: Type.STRING },
-                    promptMl: { type: Type.STRING },
-                    marks: { type: Type.INTEGER },
+                    promptDe: { type: "string" },
+                    promptEn: { type: "string" },
+                    marks: { type: "integer" },
                     questionType: {
-                      type: Type.STRING,
+                      type: "string",
                       description:
                         "One of: short_answer, fill_blank, true_false, written_response",
                     },
-                    modelAnswerDe: { type: Type.STRING },
-                    modelAnswerEn: { type: Type.STRING },
-                    modelAnswerMl: { type: Type.STRING },
+                    modelAnswerDe: { type: "string" },
+                    modelAnswerEn: { type: "string" },
                   },
                   required: [
                     "promptDe",
                     "promptEn",
-                    "promptMl",
                     "marks",
                     "questionType",
                     "modelAnswerDe",
                     "modelAnswerEn",
-                    "modelAnswerMl",
                   ],
                 },
               },
@@ -279,10 +277,8 @@ export const assessmentSchema: Schema = {
             required: [
               "partTitleDe",
               "partTitleEn",
-              "partTitleMl",
               "instructionsDe",
               "instructionsEn",
-              "instructionsMl",
               "marks",
               "questions",
             ],
@@ -292,10 +288,8 @@ export const assessmentSchema: Schema = {
       required: [
         "examTitleDe",
         "examTitleEn",
-        "examTitleMl",
         "instructionsDe",
         "instructionsEn",
-        "instructionsMl",
         "durationMinutes",
         "totalMarks",
         "parts",
@@ -305,60 +299,99 @@ export const assessmentSchema: Schema = {
   required: ["quizList", "examPaper"],
 };
 
-export const presentationDeckSchema: Schema = {
-  type: Type.OBJECT,
+const quizMalayalamSchema: JsonSchema = {
+  type: "object",
   properties: {
-    deckTitleDe: { type: Type.STRING },
-    deckTitleEn: { type: Type.STRING },
-    deckTitleMl: { type: Type.STRING },
-    subtitleDe: { type: Type.STRING },
-    subtitleEn: { type: Type.STRING },
-    subtitleMl: { type: Type.STRING },
-    slides: {
-      type: Type.ARRAY,
-      description:
-        "7 to 12 concise, presentation-ready trilingual slides (German, English, Malayalam) covering overview, core study topics, key vocabulary, comprehension Q&A, quiz review, and exam prep.",
+    quizMl: {
+      type: "array",
+      description: "Malayalam translations aligned 1:1 with the input quizList.",
       items: {
-        type: Type.OBJECT,
+        type: "object",
         properties: {
-          slideNumber: { type: Type.INTEGER },
+          questionMl: { type: "string" },
+          optionsMl: { type: "array", items: { type: "string" } },
+          explanationMl: { type: "string" },
+        },
+        required: ["questionMl", "optionsMl", "explanationMl"],
+      },
+    },
+  },
+  required: ["quizMl"],
+};
+
+const examMalayalamSchema: JsonSchema = {
+  type: "object",
+  properties: {
+    examTitleMl: { type: "string" },
+    instructionsMl: { type: "string" },
+    partsMl: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          partTitleMl: { type: "string" },
+          instructionsMl: { type: "string" },
+          questionsMl: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                promptMl: { type: "string" },
+                modelAnswerMl: { type: "string" },
+              },
+              required: ["promptMl", "modelAnswerMl"],
+            },
+          },
+        },
+        required: ["partTitleMl", "instructionsMl", "questionsMl"],
+      },
+    },
+  },
+  required: ["examTitleMl", "instructionsMl", "partsMl"],
+};
+
+const presentationDeckSchema: JsonSchema = {
+  type: "object",
+  properties: {
+    deckTitleDe: { type: "string" },
+    deckTitleEn: { type: "string" },
+    subtitleDe: { type: "string" },
+    subtitleEn: { type: "string" },
+    slides: {
+      type: "array",
+      description:
+        "7 to 9 concise, presentation-ready bilingual slides (German, English) covering overview, core study topics, key vocabulary, comprehension Q&A, quiz review, and exam prep.",
+      items: {
+        type: "object",
+        properties: {
+          slideNumber: { type: "integer" },
           category: {
-            type: Type.STRING,
+            type: "string",
             description: "One of: overview, study, vocabulary, qa, quiz, exam, summary",
           },
-          titleDe: { type: Type.STRING },
-          titleEn: { type: Type.STRING },
-          titleMl: { type: Type.STRING },
+          titleDe: { type: "string" },
+          titleEn: { type: "string" },
           bulletsDe: {
-            type: Type.ARRAY,
-            items: { type: Type.STRING },
-            description: "3 to 4 crisp German bullet points (max 18 words each).",
+            type: "array",
+            items: { type: "string" },
+            description: "3 to 4 crisp German bullet points (max 16 words each).",
           },
           bulletsEn: {
-            type: Type.ARRAY,
-            items: { type: Type.STRING },
+            type: "array",
+            items: { type: "string" },
             description: "Matching 3 to 4 concise English bullet points.",
           },
-          bulletsMl: {
-            type: Type.ARRAY,
-            items: { type: Type.STRING },
-            description: "Matching 3 to 4 concise Malayalam (മലയാളം) bullet points.",
-          },
           takeawayDe: {
-            type: Type.STRING,
+            type: "string",
             description: "One-line German key takeaway or grammar tip.",
           },
           takeawayEn: {
-            type: Type.STRING,
+            type: "string",
             description: "Matching one-line English takeaway.",
           },
-          takeawayMl: {
-            type: Type.STRING,
-            description: "Matching one-line Malayalam (മലയാളം) takeaway.",
-          },
           speakerNotes: {
-            type: Type.STRING,
-            description: "Brief bilingual German & English presenter notes (2-3 sentences).",
+            type: "string",
+            description: "Brief bilingual German & English presenter notes (2 sentences).",
           },
         },
         required: [
@@ -366,67 +399,78 @@ export const presentationDeckSchema: Schema = {
           "category",
           "titleDe",
           "titleEn",
-          "titleMl",
           "bulletsDe",
           "bulletsEn",
-          "bulletsMl",
           "takeawayDe",
           "takeawayEn",
-          "takeawayMl",
           "speakerNotes",
         ],
       },
     },
   },
-  required: [
-    "deckTitleDe",
-    "deckTitleEn",
-    "deckTitleMl",
-    "subtitleDe",
-    "subtitleEn",
-    "subtitleMl",
-    "slides",
-  ],
+  required: ["deckTitleDe", "deckTitleEn", "subtitleDe", "subtitleEn", "slides"],
 };
 
-const DECK_AGENT_INSTRUCTION = `You are a trilingual German–English–Malayalam Educational Presentation Design Agent.
-Given structured study material (plus optional quiz and exam questions):
-1. Distill the material into 7 to 10 crisp, scannable widescreen presentation slides.
-2. EVERY slide MUST contain paired German, English, AND natural Malayalam (മലയാളം) content (titleDe + titleEn + titleMl, bulletsDe + bulletsEn + bulletsMl, takeawayDe + takeawayEn + takeawayMl).
-3. Keep bullets short and slide-friendly (3 to 4 concise points per language, under 18 words each) — never dump long paragraphs onto slides.
-4. Cover: (a) Lesson Overview, (b) Core Study Concepts (1 slide per major section), (c) Essential Vocabulary & Grammar, (d) Key Comprehension Q&A, (e) Practice Quiz / Exam Prep Highlights, and (f) Final Review Summary.
-5. Add practical bilingual (German + English) speakerNotes for teachers or self-study revision.`;
+const deckMalayalamSchema: JsonSchema = {
+  type: "object",
+  properties: {
+    deckTitleMl: { type: "string" },
+    subtitleMl: { type: "string" },
+    slidesMl: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          titleMl: { type: "string" },
+          bulletsMl: { type: "array", items: { type: "string" } },
+          takeawayMl: { type: "string" },
+        },
+        required: ["titleMl", "bulletsMl", "takeawayMl"],
+      },
+    },
+  },
+  required: ["deckTitleMl", "subtitleMl", "slidesMl"],
+};
 
-const STUDY_AGENT_INSTRUCTION = `You are a trilingual German–English–Malayalam Educational Study Agent.
-Given German educational material (one or more worksheet photos, PDF documents, web articles, or passages):
-1. Accurately extract and preserve the German content, organizing it into logical, digestible study sections (2 to 6 sections for a single document, or up to 10 sections when synthesizing multiple pages or documents in order).
+const STUDY_AGENT_INSTRUCTION = `You are a bilingual German–English Educational Study Agent.
+Given German educational material (worksheet photos, PDF documents, web articles, or passages):
+1. Accurately extract and preserve the German content, organizing it into logical, digestible study sections (2 to 4 sections per page/document, concise and clear).
 2. Detect the CEFR proficiency level (A1, A2, B1, B2, C1, or C2) accurately.
-3. For EVERY section, provide complete German, English, AND Malayalam (മലയാളം) blocks:
+3. For EVERY section, provide:
    - germanText: faithful German passage/excerpt
-   - germanExplanation: clear, pedagogical explanation in simpler German covering meaning, context, or notable grammar
+   - germanExplanation: concise, student-friendly explanation (1-2 sentences) in simpler German
    - englishTranslation: natural English translation of germanText
-   - englishExplanation: clear English equivalent of germanExplanation
-   - malayalamTranslation: accurate, natural Malayalam (മലയാളം) translation of germanText in native Malayalam Unicode script
-   - malayalamExplanation: clear, student-friendly Malayalam (മലയാളം) explanation matching germanExplanation
-   - keyVocabulary: 2 to 4 important terms with English meaning (termEn), Malayalam meaning (termMl), and brief grammar note
-4. Create 3 to 6 comprehension Q&A pairs in German, English, AND Malayalam (questionDe/En/Ml and answerDe/En/Ml) so students can self-test understanding across the full material.
-If the source contains mixed languages or English instructions around German content, focus the German blocks on the German educational material and ensure German, English, and Malayalam sections are thoroughly completed.`;
+   - englishExplanation: clear English equivalent (1-2 sentences) of germanExplanation
+   - keyVocabulary: 2 to 3 important terms with English meaning (termEn) and brief grammar note
+4. Create 3 to 5 comprehension Q&A pairs in German and English (questionDe/En and answerDe/En) so students can self-test understanding.
+If the source contains mixed languages around German content, focus the German blocks on the German educational material.`;
 
-const ASSESSMENT_AGENT_INSTRUCTION = `You are a trilingual German–English–Malayalam Examination & Quiz Authoring Agent.
+const ASSESSMENT_AGENT_INSTRUCTION = `You are a bilingual German–English Examination & Quiz Authoring Agent.
 Given extracted study material and an optional student exam goal:
-1. Author 5 to 6 high-quality multiple-choice quiz questions (quizList) grounded strictly in the material's facts, vocabulary, and grammar.
-   - Every question, option, and explanation MUST have German, English, AND natural Malayalam (മലയാളം) versions.
-   - Keep each option concise (a short phrase or brief sentence, never revealing hints or whether it is correct inside the option text).
-   - Vary correctIndex across 0, 1, 2, and 3.
-2. Author a complete, realistic, print-ready Trilingual Exam Question Paper (examPaper) calibrated to the material's CEFR level:
-   - Include 3 distinct parts, each with German, English, AND Malayalam titles, instructions, mark totals, questions, and trilingual model answers (marking scheme):
-     * Part 1: Leseverständnis / Reading Comprehension (3–4 short-answer or true/false justification questions)
-     * Part 2: Wortschatz & Grammatik / Vocabulary & Grammar (3–4 fill-in-the-blank or sentence transformation items using exact terms/grammar from the material)
-     * Part 3: Schriftlicher Ausdruck / Written Response (1–2 structured short paragraph / essay prompts tied to the topic, with sample high-scoring model responses in German, English, and Malayalam)
+1. Author 5 concise multiple-choice quiz questions (quizList) grounded strictly in the material's facts, vocabulary, and grammar.
+   - Every question, option, and explanation MUST have German and English versions.
+   - Keep each option concise (short phrase or brief sentence). Vary correctIndex across 0, 1, 2, and 3.
+2. Author a complete, realistic, print-ready Bilingual Exam Question Paper (examPaper) calibrated to the material's CEFR level:
+   - Include 3 distinct parts:
+     * Part 1: Leseverständnis / Reading Comprehension (2–3 short-answer or true/false questions)
+     * Part 2: Wortschatz & Grammatik / Vocabulary & Grammar (2–3 fill-in-the-blank or sentence transformation items)
+     * Part 3: Schriftlicher Ausdruck / Written Response (1 structured short paragraph prompt with sample high-scoring model answer in German and English)
    - Ensure the sum of question marks inside each part equals part.marks, and the sum of part.marks equals examPaper.totalMarks.`;
 
+const DECK_AGENT_INSTRUCTION = `You are a bilingual German–English Educational Presentation Design Agent.
+Given structured study material:
+1. Distill the material into 7 to 9 crisp, scannable widescreen presentation slides.
+2. EVERY slide MUST contain paired German and English content (titleDe + titleEn, bulletsDe + bulletsEn, takeawayDe + takeawayEn).
+3. Keep bullets short (3 concise points per language, under 16 words each).
+4. Cover: Lesson Overview, Core Study Concepts, Essential Vocabulary & Grammar, Comprehension Q&A, Quiz/Exam Prep, and Summary.
+5. Add practical bilingual (German + English) speakerNotes (2 sentences).`;
+
+const MALAYALAM_AGENT_INSTRUCTION = `You are a professional Malayalam (മലയാളം) Educational Translation Agent.
+Translate all provided English educational strings into natural, accurate, student-friendly Malayalam written ONLY in native Malayalam Unicode script (keep technical German grammar markers only if essential, otherwise translate clearly).
+Preserve array lengths and element ordering EXACTLY 1:1 with the input JSON.`;
+
 const BASE_STUDY_PROMPT =
-  "Analyze this German educational content. Break it into logical sections, explain each concept clearly in German, and provide both the English and natural Malayalam (മലയാളം) translations and explanations directly beneath each German block. Also extract key vocabulary (DE + EN + ML) and generate trilingual comprehension Q&A in German, English, and Malayalam.";
+  "Analyze this German educational content. Break it into logical sections, explain each concept clearly in German, and provide the English translation and explanation beneath each German block. Extract key vocabulary and generate comprehension Q&A in German and English.";
 
 function getAiClient(): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY;
@@ -441,6 +485,9 @@ function getAiClient(): GoogleGenAI {
       headers: {
         "User-Agent": "aistudio-build",
       },
+      // Prevent silent SDK retries from hanging past serverless timeout limits on 503/504 spikes
+      timeout: 22000,
+      retryOptions: { attempts: 1 },
     },
   });
 }
@@ -518,7 +565,7 @@ export function validatePublicUrl(rawUrl: string): string {
 
 function parseJsonResponse(rawText: string | undefined): Record<string, unknown> {
   if (!rawText || !rawText.trim()) {
-    throw new Error("The analyzer returned an empty response. Please try again.");
+    throw new Error("The agent returned an empty response. Please try again.");
   }
   const cleaned = rawText
     .trim()
@@ -527,25 +574,17 @@ function parseJsonResponse(rawText: string | undefined): Record<string, unknown>
     .replace(/\s*```$/i, "")
     .trim();
 
-  return JSON.parse(cleaned) as Record<string, unknown>;
-}
-
-async function withRetry<T>(fn: () => Promise<T>, maxRetries = 1): Promise<T> {
-  let lastError: unknown;
-  for (let attempt = 0; attempt <= maxRetries; attempt++) {
-    try {
-      return await fn();
-    } catch (error: unknown) {
-      lastError = error;
-      const status = (error as { status?: number })?.status;
-      const isTransient = status === 503 || status === 500 || status === 502;
-      if (!isTransient || attempt === maxRetries) {
-        throw error;
-      }
-      await new Promise((resolve) => setTimeout(resolve, 750 * (attempt + 1)));
+  try {
+    return JSON.parse(cleaned) as Record<string, unknown>;
+  } catch {
+    // Attempt extracting the outermost JSON object if model wrapped commentary around it
+    const start = cleaned.indexOf("{");
+    const end = cleaned.lastIndexOf("}");
+    if (start !== -1 && end > start) {
+      return JSON.parse(cleaned.slice(start, end + 1)) as Record<string, unknown>;
     }
+    throw new Error("The agent returned invalid JSON. Retrying with another free model.");
   }
-  throw lastError;
 }
 
 export function formatApiError(error: unknown): { status: number; message: string } {
@@ -574,7 +613,15 @@ export function formatApiError(error: unknown): { status: number; message: strin
     return {
       status: 429,
       message:
-        "API rate limit or quota reached. Please wait a moment and try again, or check your API key tier.",
+        "Free API rate limit reached briefly. Please wait a few seconds and try again.",
+    };
+  }
+
+  if (status === 504 || /timed out/i.test(rawMessage)) {
+    return {
+      status: 504,
+      message:
+        "Both free AI models were busy and timed out. Please retry — or switch to Flash Lite for fastest results.",
     };
   }
 
@@ -597,7 +644,12 @@ function sanitizeGoal(goal?: string): string {
 }
 
 function sanitizeModelPreference(pref?: string): FreeModelPreference {
-  if (pref === FREE_MODELS.FLASH_LITE || pref === FREE_MODELS.HYDROGEN || pref === "auto") {
+  if (
+    pref === FREE_MODELS.FLASH_LITE_31 ||
+    pref === FREE_MODELS.FLASH_LITE ||
+    pref === FREE_MODELS.HYDROGEN ||
+    pref === "auto"
+  ) {
     return pref;
   }
   return "auto";
@@ -605,18 +657,26 @@ function sanitizeModelPreference(pref?: string): FreeModelPreference {
 
 function getOrderedFreeModels(preference: FreeModelPreference): string[] {
   if (preference === FREE_MODELS.HYDROGEN) {
-    return [FREE_MODELS.HYDROGEN, FREE_MODELS.FLASH_LITE];
+    return [FREE_MODELS.HYDROGEN, FREE_MODELS.FLASH_LITE_31, FREE_MODELS.FLASH_LITE];
   }
-  return [FREE_MODELS.FLASH_LITE, FREE_MODELS.HYDROGEN];
+  if (preference === FREE_MODELS.FLASH_LITE) {
+    return [FREE_MODELS.FLASH_LITE, FREE_MODELS.FLASH_LITE_31, FREE_MODELS.HYDROGEN];
+  }
+  if (preference === FREE_MODELS.FLASH_LITE_31) {
+    return [FREE_MODELS.FLASH_LITE_31, FREE_MODELS.FLASH_LITE, FREE_MODELS.HYDROGEN];
+  }
+  // Auto Free Pool: fastest verified free model first, then automatic failover
+  return [FREE_MODELS.FLASH_LITE_31, FREE_MODELS.FLASH_LITE, FREE_MODELS.HYDROGEN];
 }
 
-function getModelThinkingConfig(model: string): { thinkingConfig?: { thinkingLevel: ThinkingLevel } } {
-  // gemini-4-hydrogen defaults to ThinkingLevel.HIGH which can exceed 60s on large multimodal inputs.
-  // ThinkingLevel.LOW keeps it fast and well within serverless time limits.
-  if (model === FREE_MODELS.HYDROGEN) {
-    return { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } };
+function getInteractionGenerationConfig(model: string): Record<string, string> | undefined {
+  if (model === FREE_MODELS.FLASH_LITE) {
+    return { thinking_level: "minimal" };
   }
-  return {};
+  if (model === FREE_MODELS.HYDROGEN) {
+    return { thinking_level: "low" };
+  }
+  return undefined;
 }
 
 async function runWithTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
@@ -640,21 +700,32 @@ async function runWithTimeout<T>(promise: Promise<T>, timeoutMs: number, label: 
 async function runWithFreeModelPool<T extends Record<string, unknown>>(
   preference: FreeModelPreference,
   executor: (model: string) => Promise<T>,
-  perModelTimeoutMs = 44000
+  perModelTimeoutMs = 24000
 ): Promise<T & { _meta: { modelUsed: string; attemptedModels: string[]; fallbackUsed: boolean } }> {
   const models = getOrderedFreeModels(preference);
   const attemptedModels: string[] = [];
   let lastError: unknown;
 
+  // Keep total pool execution safely under Vercel's 60s serverless limit
+  const poolDeadline = Date.now() + 50000;
+
   for (let i = 0; i < models.length; i++) {
+    const remainingMs = poolDeadline - Date.now();
+    if (remainingMs < 5000 && i > 0) {
+      break;
+    }
+
     const model = models[i];
     attemptedModels.push(model);
+
+    // Give Hydrogen a slightly tighter cap when it's not the final attempt so Flash Lite can rescue fast
+    const stepCapMs =
+      i === models.length - 1
+        ? Math.min(perModelTimeoutMs, remainingMs)
+        : Math.min(model === FREE_MODELS.HYDROGEN ? 18000 : perModelTimeoutMs, remainingMs);
+
     try {
-      const result = await runWithTimeout(
-        executor(model),
-        i === 0 && models.length > 1 ? Math.min(perModelTimeoutMs, 36000) : perModelTimeoutMs,
-        model
-      );
+      const result = await runWithTimeout(executor(model), Math.max(stepCapMs, 5000), model);
       return {
         ...result,
         _meta: {
@@ -675,11 +746,42 @@ async function runWithFreeModelPool<T extends Record<string, unknown>>(
       if (isAuthFailure || i === models.length - 1) {
         throw error;
       }
-      // Automatically fail over to the next free Gemini model in the pool
+      // Small backoff on 429 before failing over to the next free model
+      if (status === 429) {
+        await new Promise((resolve) => setTimeout(resolve, 600));
+      }
     }
   }
 
   throw lastError;
+}
+
+async function createJsonInteraction(
+  ai: GoogleGenAI,
+  params: {
+    model: string;
+    input: string | Array<Record<string, unknown>>;
+    systemInstruction?: string;
+    schema: JsonSchema;
+    tools?: Array<Record<string, unknown>>;
+  }
+): Promise<Record<string, unknown>> {
+  const genConfig = getInteractionGenerationConfig(params.model);
+  const interaction = await ai.interactions.create({
+    model: params.model,
+    input: params.input as never,
+    ...(params.systemInstruction ? { system_instruction: params.systemInstruction } : {}),
+    ...(params.tools ? { tools: params.tools as never } : {}),
+    ...(genConfig ? { generation_config: genConfig as never } : {}),
+    response_format: {
+      type: "text",
+      mime_type: "application/json",
+      schema: params.schema,
+    } as never,
+    store: false,
+  });
+
+  return parseJsonResponse(interaction.output_text);
 }
 
 export async function analyzeEducationalInput(params: {
@@ -706,7 +808,7 @@ export async function analyzeEducationalInput(params: {
 
   if (files.length > 0) {
     if (files.length > MAX_FILES) {
-      throw new RequestValidationError(`You can analyze up to ${MAX_FILES} documents at once.`);
+      throw new RequestValidationError(`You can analyze up to ${MAX_FILES} documents at a time.`);
     }
 
     let totalBytes = 0;
@@ -730,11 +832,12 @@ export async function analyzeEducationalInput(params: {
       );
     }
 
-    const parts: Array<{ text: string } | { inlineData: { data: string; mimeType: string } }> = [
+    const inputBlocks: Array<Record<string, unknown>> = [
       {
+        type: "text",
         text:
           (files.length > 1
-            ? `${BASE_STUDY_PROMPT}\n\nYou are receiving ${files.length} German educational documents/pages in sequence. Read all ${files.length} documents in order and synthesize them into one cohesive bilingual study sheet covering all documents.`
+            ? `${BASE_STUDY_PROMPT}\n\nYou are receiving ${files.length} German educational documents/pages in sequence. Read all ${files.length} documents in order and synthesize them into one cohesive bilingual study sheet.`
             : BASE_STUDY_PROMPT) + goalAddendum,
       },
     ];
@@ -742,93 +845,77 @@ export async function analyzeEducationalInput(params: {
     files.forEach((file, idx) => {
       if (files.length > 1) {
         const safeName = file.name.replace(/[\r\n]/g, " ").slice(0, 120);
-        parts.push({ text: `Document ${idx + 1} of ${files.length} (${safeName}):` });
+        inputBlocks.push({
+          type: "text",
+          text: `Document ${idx + 1} of ${files.length} (${safeName}):`,
+        });
       }
-      parts.push({
-        inlineData: {
-          data: file.base64Data,
-          mimeType: file.mimeType,
-        },
+      inputBlocks.push({
+        type: file.mimeType === "application/pdf" ? "document" : "image",
+        mime_type: file.mimeType,
+        data: file.base64Data,
       });
     });
 
-    return runWithFreeModelPool(modelPref, async (model) => {
-      const response = await withRetry(() =>
-        ai.models.generateContent({
+    return runWithFreeModelPool(
+      modelPref,
+      (model) =>
+        createJsonInteraction(ai, {
           model,
-          contents: { parts },
-          config: {
-            systemInstruction: STUDY_AGENT_INSTRUCTION,
-            responseMimeType: "application/json",
-            responseSchema: studyMaterialSchema,
-            ...getModelThinkingConfig(model),
-          },
-        })
-      );
-      return parseJsonResponse(response.text);
-    });
+          input: inputBlocks,
+          systemInstruction: STUDY_AGENT_INSTRUCTION,
+          schema: studyMaterialSchema,
+        }),
+      26000
+    );
   }
 
   if (rawUrl) {
     const safeUrl = validatePublicUrl(rawUrl);
 
-    return runWithFreeModelPool(modelPref, async (model) => {
-      try {
-        const response = await withRetry(() =>
-          ai.models.generateContent({
+    return runWithFreeModelPool(
+      modelPref,
+      async (model) => {
+        try {
+          return await createJsonInteraction(ai, {
             model,
-            contents: `${BASE_STUDY_PROMPT}${goalAddendum}\n\nAnalyze the German educational content at this URL: ${safeUrl}`,
-            config: {
-              systemInstruction: STUDY_AGENT_INSTRUCTION,
-              responseMimeType: "application/json",
-              responseSchema: studyMaterialSchema,
-              tools: [{ urlContext: {} }],
-              ...getModelThinkingConfig(model),
-            },
-          })
-        );
+            input: `${BASE_STUDY_PROMPT}${goalAddendum}\n\nAnalyze the German educational content at this URL: ${safeUrl}`,
+            systemInstruction: STUDY_AGENT_INSTRUCTION,
+            schema: studyMaterialSchema,
+            tools: [{ type: "url_context" }],
+          });
+        } catch (urlStepErr: unknown) {
+          const status = (urlStepErr as { status?: number })?.status;
+          if (status !== 400) {
+            throw urlStepErr;
+          }
 
-        return parseJsonResponse(response.text);
-      } catch (urlStepErr: unknown) {
-        const status = (urlStepErr as { status?: number })?.status;
-        if (status !== 400) {
-          throw urlStepErr;
+          const extractGenConfig = getInteractionGenerationConfig(model);
+          const extracted = await ai.interactions.create({
+            model,
+            input: `Read the German educational article at ${safeUrl} and extract the full German title and main educational text accurately.`,
+            tools: [{ type: "url_context" }] as never,
+            ...(extractGenConfig ? { generation_config: extractGenConfig as never } : {}),
+            store: false,
+          });
+
+          const extractedText = extracted.output_text?.trim();
+          if (!extractedText) {
+            throw new Error(
+              "Could not retrieve readable text from that URL. Try pasting the text or uploading a screenshot/PDF."
+            );
+          }
+
+          return createJsonInteraction(ai, {
+            model,
+            input: `${BASE_STUDY_PROMPT}${goalAddendum}\n\nSource URL: ${safeUrl}\n\nExtracted Content:\n${extractedText.slice(0, MAX_TEXT_CHARS)}`,
+            systemInstruction: STUDY_AGENT_INSTRUCTION,
+            schema: studyMaterialSchema,
+          });
         }
-
-        const extracted = await withRetry(() =>
-          ai.models.generateContent({
-            model,
-            contents: `Read the German educational article or study page at ${safeUrl} and extract the full German title and main German educational text accurately without summarizing away key details.`,
-            config: {
-              tools: [{ urlContext: {} }],
-              ...getModelThinkingConfig(model),
-            },
-          })
-        );
-
-        const extractedText = extracted.text?.trim();
-        if (!extractedText) {
-          throw new Error(
-            "Could not retrieve readable text from that URL. Try pasting the text or uploading a screenshot/PDF."
-          );
-        }
-
-        const structured = await withRetry(() =>
-          ai.models.generateContent({
-            model,
-            contents: `${BASE_STUDY_PROMPT}${goalAddendum}\n\nSource URL: ${safeUrl}\n\nExtracted Content:\n${extractedText}`,
-            config: {
-              systemInstruction: STUDY_AGENT_INSTRUCTION,
-              responseMimeType: "application/json",
-              responseSchema: studyMaterialSchema,
-              ...getModelThinkingConfig(model),
-            },
-          })
-        );
-
-        return parseJsonResponse(structured.text);
-      }
-    });
+      },
+      30000
+    );
   }
 
   if (rawText.length > MAX_TEXT_CHARS) {
@@ -837,21 +924,69 @@ export async function analyzeEducationalInput(params: {
     );
   }
 
-  return runWithFreeModelPool(modelPref, async (model) => {
-    const response = await withRetry(() =>
-      ai.models.generateContent({
+  return runWithFreeModelPool(
+    modelPref,
+    (model) =>
+      createJsonInteraction(ai, {
         model,
-        contents: `${BASE_STUDY_PROMPT}${goalAddendum}\n\nGerman Passage:\n${rawText}`,
-        config: {
-          systemInstruction: STUDY_AGENT_INSTRUCTION,
-          responseMimeType: "application/json",
-          responseSchema: studyMaterialSchema,
-          ...getModelThinkingConfig(model),
-        },
-      })
-    );
-    return parseJsonResponse(response.text);
-  });
+        input: `${BASE_STUDY_PROMPT}${goalAddendum}\n\nGerman Passage:\n${rawText}`,
+        systemInstruction: STUDY_AGENT_INSTRUCTION,
+        schema: studyMaterialSchema,
+      }),
+    24000
+  );
+}
+
+/**
+ * Lightweight Malayalam Localization Agent for Study Materials & Q&A.
+ * Runs as a separate fast request (~2-5s) so Malayalam Unicode tokens never block DE+EN extraction.
+ */
+export async function translateStudyMaterialToMalayalam(params: {
+  summaryEn?: string;
+  sections?: Array<{
+    englishTranslation?: string;
+    englishExplanation?: string;
+    keyVocabulary?: Array<{ termEn?: string }>;
+  }>;
+  qaList?: Array<{
+    questionEn?: string;
+    answerEn?: string;
+  }>;
+  modelPreference?: string;
+}): Promise<Record<string, unknown>> {
+  const sections = Array.isArray(params.sections) ? params.sections : [];
+  const qaList = Array.isArray(params.qaList) ? params.qaList : [];
+  const modelPref = sanitizeModelPreference(params.modelPreference);
+
+  if (!params.summaryEn && sections.length === 0 && qaList.length === 0) {
+    throw new RequestValidationError("No study content provided for Malayalam translation.");
+  }
+
+  const ai = getAiClient();
+  const payload = {
+    summaryEn: String(params.summaryEn || "").slice(0, 600),
+    sections: sections.slice(0, 6).map((s) => ({
+      englishTranslation: String(s.englishTranslation || "").slice(0, 1200),
+      englishExplanation: String(s.englishExplanation || "").slice(0, 600),
+      termsEn: (s.keyVocabulary ?? []).slice(0, 5).map((v) => String(v.termEn || "").slice(0, 80)),
+    })),
+    qa: qaList.slice(0, 6).map((q) => ({
+      questionEn: String(q.questionEn || "").slice(0, 300),
+      answerEn: String(q.answerEn || "").slice(0, 600),
+    })),
+  };
+
+  return runWithFreeModelPool(
+    modelPref,
+    (model) =>
+      createJsonInteraction(ai, {
+        model,
+        input: `Translate these English educational fields into natural Malayalam (മലയാളം script). Keep array counts identical.\n\n${JSON.stringify(payload)}`,
+        systemInstruction: MALAYALAM_AGENT_INSTRUCTION,
+        schema: studyMalayalamSchema,
+      }),
+    22000
+  );
 }
 
 export async function generateBilingualAssessments(params: {
@@ -878,16 +1013,16 @@ export async function generateBilingualAssessments(params: {
   const modelPref = sanitizeModelPreference(params.modelPreference);
 
   const condensedContext = params.sections
-    .slice(0, 12)
+    .slice(0, 10)
     .map((sec, idx) => {
       const vocab = (sec.keyVocabulary ?? [])
         .map((v) => `${v.termDe} (${v.termEn})`)
         .join(", ");
       return [
         `Section ${idx + 1}:`,
-        `DE: ${sec.germanText.slice(0, 1500)}`,
-        `EN: ${sec.englishTranslation.slice(0, 1500)}`,
-        sec.germanExplanation ? `Explanation DE: ${sec.germanExplanation.slice(0, 800)}` : "",
+        `DE: ${sec.germanText.slice(0, 1200)}`,
+        `EN: ${sec.englishTranslation.slice(0, 1200)}`,
+        sec.germanExplanation ? `Explanation DE: ${sec.germanExplanation.slice(0, 500)}` : "",
         vocab ? `Vocabulary: ${vocab}` : "",
       ]
         .filter(Boolean)
@@ -910,21 +1045,95 @@ export async function generateBilingualAssessments(params: {
     .filter(Boolean)
     .join("\n");
 
-  return runWithFreeModelPool(modelPref, async (model) => {
-    const response = await withRetry(() =>
-      ai.models.generateContent({
+  return runWithFreeModelPool(
+    modelPref,
+    (model) =>
+      createJsonInteraction(ai, {
         model,
-        contents: prompt,
-        config: {
-          systemInstruction: ASSESSMENT_AGENT_INSTRUCTION,
-          responseMimeType: "application/json",
-          responseSchema: assessmentSchema,
-          ...getModelThinkingConfig(model),
-        },
-      })
+        input: prompt,
+        systemInstruction: ASSESSMENT_AGENT_INSTRUCTION,
+        schema: assessmentSchema,
+      }),
+    26000
+  );
+}
+
+export async function translateAssessmentsToMalayalam(params: {
+  target: "quiz" | "exam";
+  quizList?: Array<{
+    questionEn?: string;
+    options?: Array<{ textEn?: string }>;
+    explanationEn?: string;
+  }>;
+  examPaper?: {
+    examTitleEn?: string;
+    instructionsEn?: string;
+    parts?: Array<{
+      partTitleEn?: string;
+      instructionsEn?: string;
+      questions?: Array<{
+        promptEn?: string;
+        modelAnswerEn?: string;
+      }>;
+    }>;
+  };
+  modelPreference?: string;
+}): Promise<Record<string, unknown>> {
+  const ai = getAiClient();
+  const modelPref = sanitizeModelPreference(params.modelPreference);
+
+  if (params.target === "quiz") {
+    const quizList = Array.isArray(params.quizList) ? params.quizList : [];
+    if (quizList.length === 0) {
+      throw new RequestValidationError("Quiz list is required for Malayalam translation.");
+    }
+    const payload = quizList.slice(0, 8).map((q) => ({
+      questionEn: String(q.questionEn || "").slice(0, 300),
+      optionsEn: (q.options ?? []).slice(0, 4).map((o) => String(o.textEn || "").slice(0, 160)),
+      explanationEn: String(q.explanationEn || "").slice(0, 400),
+    }));
+    return runWithFreeModelPool(
+      modelPref,
+      (model) =>
+        createJsonInteraction(ai, {
+          model,
+          input: `Translate these English multiple-choice quiz questions, options, and explanations into natural Malayalam (മലയാളം script). Keep array counts identical.\n\n${JSON.stringify(payload)}`,
+          systemInstruction: MALAYALAM_AGENT_INSTRUCTION,
+          schema: quizMalayalamSchema,
+        }),
+      22000
     );
-    return parseJsonResponse(response.text);
-  });
+  }
+
+  const exam = params.examPaper;
+  if (!exam || !Array.isArray(exam.parts) || exam.parts.length === 0) {
+    throw new RequestValidationError("Exam paper is required for Malayalam translation.");
+  }
+
+  const payload = {
+    examTitleEn: String(exam.examTitleEn || "").slice(0, 200),
+    instructionsEn: String(exam.instructionsEn || "").slice(0, 400),
+    parts: exam.parts.slice(0, 4).map((p) => ({
+      partTitleEn: String(p.partTitleEn || "").slice(0, 160),
+      instructionsEn: String(p.instructionsEn || "").slice(0, 350),
+      questions: (p.questions ?? []).slice(0, 5).map((q) => ({
+        promptEn: String(q.promptEn || "").slice(0, 350),
+        modelAnswerEn: String(q.modelAnswerEn || "").slice(0, 500),
+      })),
+    })),
+  };
+
+  return runWithFreeModelPool(
+    modelPref,
+    (model) =>
+      createJsonInteraction(ai, {
+        model,
+        input: `Translate this English exam paper title, instructions, prompts, and model answers into natural Malayalam (മലയാളം script). Keep array counts identical.\n\n${JSON.stringify(payload)}`,
+        systemInstruction: MALAYALAM_AGENT_INSTRUCTION,
+        schema: examMalayalamSchema,
+      }),
+    24000
+  );
 }
 
 export async function generateBilingualPresentationDeck(params: {
@@ -932,6 +1141,7 @@ export async function generateBilingualPresentationDeck(params: {
   cefrLevel: string;
   summaryDe?: string;
   summaryEn?: string;
+  summaryMl?: string;
   sections: Array<{
     germanText: string;
     englishTranslation: string;
@@ -963,9 +1173,9 @@ export async function generateBilingualPresentationDeck(params: {
         .join("; ");
       return [
         `Section ${idx + 1}:`,
-        `DE: ${sec.germanText.slice(0, 900)}`,
-        `EN: ${sec.englishTranslation.slice(0, 900)}`,
-        sec.germanExplanation ? `Note DE: ${sec.germanExplanation.slice(0, 500)}` : "",
+        `DE: ${sec.germanText.slice(0, 800)}`,
+        `EN: ${sec.englishTranslation.slice(0, 800)}`,
+        sec.germanExplanation ? `Note DE: ${sec.germanExplanation.slice(0, 400)}` : "",
         vocab ? `Vocab: ${vocab}` : "",
       ]
         .filter(Boolean)
@@ -992,19 +1202,56 @@ export async function generateBilingualPresentationDeck(params: {
     .filter(Boolean)
     .join("\n");
 
-  return runWithFreeModelPool(modelPref, async (model) => {
-    const response = await withRetry(() =>
-      ai.models.generateContent({
+  return runWithFreeModelPool(
+    modelPref,
+    (model) =>
+      createJsonInteraction(ai, {
         model,
-        contents: prompt,
-        config: {
-          systemInstruction: DECK_AGENT_INSTRUCTION,
-          responseMimeType: "application/json",
-          responseSchema: presentationDeckSchema,
-          ...getModelThinkingConfig(model),
-        },
-      })
-    );
-    return parseJsonResponse(response.text);
-  });
+        input: prompt,
+        systemInstruction: DECK_AGENT_INSTRUCTION,
+        schema: presentationDeckSchema,
+      }),
+    24000
+  );
+}
+
+export async function translateDeckToMalayalam(params: {
+  deckTitleEn?: string;
+  subtitleEn?: string;
+  slides?: Array<{
+    titleEn?: string;
+    bulletsEn?: string[];
+    takeawayEn?: string;
+  }>;
+  modelPreference?: string;
+}): Promise<Record<string, unknown>> {
+  const slides = Array.isArray(params.slides) ? params.slides : [];
+  if (slides.length === 0) {
+    throw new RequestValidationError("Slides are required for Malayalam translation.");
+  }
+
+  const ai = getAiClient();
+  const modelPref = sanitizeModelPreference(params.modelPreference);
+
+  const payload = {
+    deckTitleEn: String(params.deckTitleEn || "").slice(0, 160),
+    subtitleEn: String(params.subtitleEn || "").slice(0, 240),
+    slides: slides.slice(0, 12).map((s) => ({
+      titleEn: String(s.titleEn || "").slice(0, 140),
+      bulletsEn: (s.bulletsEn ?? []).slice(0, 4).map((b) => String(b).slice(0, 160)),
+      takeawayEn: String(s.takeawayEn || "").slice(0, 180),
+    })),
+  };
+
+  return runWithFreeModelPool(
+    modelPref,
+    (model) =>
+      createJsonInteraction(ai, {
+        model,
+        input: `Translate this English presentation slide deck into natural Malayalam (മലയാളം script). Keep array counts identical.\n\n${JSON.stringify(payload)}`,
+        systemInstruction: MALAYALAM_AGENT_INSTRUCTION,
+        schema: deckMalayalamSchema,
+      }),
+    22000
+  );
 }

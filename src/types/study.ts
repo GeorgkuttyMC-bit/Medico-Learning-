@@ -106,7 +106,11 @@ export interface PresentationDeck {
 
 export type ExportScope = 'all' | 'study' | 'quiz' | 'exam';
 
-export type FreeModelPreference = 'auto' | 'gemini-3.5-flash-lite' | 'gemini-4-hydrogen';
+export type FreeModelPreference =
+  | 'auto'
+  | 'gemini-3.1-flash-lite'
+  | 'gemini-3.5-flash-lite'
+  | 'gemini-4-hydrogen';
 
 export type VoiceOverMode = 'bilingual' | 'de' | 'en';
 

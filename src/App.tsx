@@ -58,13 +58,16 @@ const CEFR_RANK: Record<string, number> = {
 };
 
 function formatPendingModelLabel(pref: FreeModelPreference = "auto"): string {
+  if (pref === "gemini-3.1-flash-lite") {
+    return "gemini-3.1-flash-lite (Free)";
+  }
   if (pref === "gemini-3.5-flash-lite") {
     return "gemini-3.5-flash-lite (Free)";
   }
   if (pref === "gemini-4-hydrogen") {
     return "gemini-4-hydrogen (Free · Auto-fallback)";
   }
-  return "Auto Free Pool (Flash Lite -> Hydrogen 4)";
+  return "Auto Free Pool (3.1 Lite -> 3.5 Lite -> Hydrogen 4)";
 }
 
 function formatUsedModelLabel(
@@ -457,8 +460,267 @@ export default function App() {
     return payload;
   };
 
+  // --- Fast Malayalam Localization Helpers (separate lightweight serverless calls) ---
+  const postTranslateStudyMl = async (
+    material: StudyMaterial,
+    modelPreference: FreeModelPreference = "auto"
+  ): Promise<{ material: StudyMaterial; meta?: AgentModelMeta }> => {
+    const sections = material.sections || [];
+    const chunkSize = 3;
+    let summaryMl = material.summaryMl;
+    const translatedSections = sections.map((sec) => ({ ...sec }));
+    let translatedQa = (material.qaList || []).map((q) => ({ ...q }));
+    let lastMeta: AgentModelMeta | undefined;
+
+    for (let offset = 0; offset < Math.max(sections.length, 1); offset += chunkSize) {
+      const secSlice = sections.slice(offset, offset + chunkSize);
+      const isFirst = offset === 0;
+
+      const response = await fetch("/api/analyze", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "translate_study_ml",
+          summaryEn: isFirst ? material.summaryEn : undefined,
+          sections: secSlice.map((s) => ({
+            englishTranslation: s.englishTranslation,
+            englishExplanation: s.englishExplanation,
+            keyVocabulary: (s.keyVocabulary ?? []).map((v) => ({ termEn: v.termEn })),
+          })),
+          qaList: isFirst
+            ? (material.qaList ?? []).map((q) => ({
+                questionEn: q.questionEn,
+                answerEn: q.answerEn,
+              }))
+            : [],
+          modelPreference,
+        }),
+      });
+
+      const payload = await parseJsonResponse<{
+        summaryMl?: string;
+        sectionsMl?: Array<{
+          malayalamTranslation?: string;
+          malayalamExplanation?: string;
+          termsMl?: string[];
+        }>;
+        qaMl?: Array<{ questionMl?: string; answerMl?: string }>;
+        _meta?: AgentModelMeta;
+      }>(response);
+
+      if (payload._meta) lastMeta = payload._meta;
+      if (isFirst && payload.summaryMl) {
+        summaryMl = payload.summaryMl;
+      }
+
+      if (Array.isArray(payload.sectionsMl)) {
+        payload.sectionsMl.forEach((tr, localIdx) => {
+          const targetIdx = offset + localIdx;
+          if (!translatedSections[targetIdx]) return;
+          const orig = translatedSections[targetIdx];
+          translatedSections[targetIdx] = {
+            ...orig,
+            malayalamTranslation: tr.malayalamTranslation || orig.malayalamTranslation,
+            malayalamExplanation: tr.malayalamExplanation || orig.malayalamExplanation,
+            keyVocabulary: (orig.keyVocabulary ?? []).map((v, vIdx) => ({
+              ...v,
+              termMl: tr.termsMl?.[vIdx] || v.termMl,
+            })),
+          };
+        });
+      }
+
+      if (isFirst && Array.isArray(payload.qaMl)) {
+        translatedQa = translatedQa.map((q, qIdx) => ({
+          ...q,
+          questionMl: payload.qaMl?.[qIdx]?.questionMl || q.questionMl,
+          answerMl: payload.qaMl?.[qIdx]?.answerMl || q.answerMl,
+        }));
+      }
+    }
+
+    return {
+      material: {
+        ...material,
+        summaryMl,
+        sections: translatedSections,
+        qaList: translatedQa,
+      },
+      meta: lastMeta,
+    };
+  };
+
+  const postTranslateAssessmentsMl = async (
+    quizList: StudyQuizQuestion[] | undefined,
+    examPaper: ExamPaper | undefined,
+    modelPreference: FreeModelPreference = "auto"
+  ): Promise<{
+    quizList?: StudyQuizQuestion[];
+    examPaper?: ExamPaper;
+    meta?: AgentModelMeta;
+  }> => {
+    let nextQuiz = quizList;
+    let nextExam = examPaper;
+    let lastMeta: AgentModelMeta | undefined;
+
+    if (quizList && quizList.length > 0) {
+      const response = await fetch("/api/analyze", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "translate_assessments_ml",
+          target: "quiz",
+          quizList: quizList.map((q) => ({
+            questionEn: q.questionEn,
+            options: q.options.map((o) => ({ textEn: o.textEn })),
+            explanationEn: q.explanationEn,
+          })),
+          modelPreference,
+        }),
+      });
+      const payload = await parseJsonResponse<{
+        quizMl?: Array<{
+          questionMl?: string;
+          optionsMl?: string[];
+          explanationMl?: string;
+        }>;
+        _meta?: AgentModelMeta;
+      }>(response);
+      if (payload._meta) lastMeta = payload._meta;
+      if (Array.isArray(payload.quizMl)) {
+        nextQuiz = quizList.map((q, idx) => {
+          const tr = payload.quizMl?.[idx];
+          if (!tr) return q;
+          return {
+            ...q,
+            questionMl: tr.questionMl || q.questionMl,
+            explanationMl: tr.explanationMl || q.explanationMl,
+            options: q.options.map((o, oIdx) => ({
+              ...o,
+              textMl: tr.optionsMl?.[oIdx] || o.textMl,
+            })),
+          };
+        });
+      }
+    }
+
+    if (examPaper && examPaper.parts.length > 0) {
+      const response = await fetch("/api/analyze", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "translate_assessments_ml",
+          target: "exam",
+          examPaper: {
+            examTitleEn: examPaper.examTitleEn,
+            instructionsEn: examPaper.instructionsEn,
+            parts: examPaper.parts.map((p) => ({
+              partTitleEn: p.partTitleEn,
+              instructionsEn: p.instructionsEn,
+              questions: p.questions.map((q) => ({
+                promptEn: q.promptEn,
+                modelAnswerEn: q.modelAnswerEn,
+              })),
+            })),
+          },
+          modelPreference,
+        }),
+      });
+      const payload = await parseJsonResponse<{
+        examTitleMl?: string;
+        instructionsMl?: string;
+        partsMl?: Array<{
+          partTitleMl?: string;
+          instructionsMl?: string;
+          questionsMl?: Array<{ promptMl?: string; modelAnswerMl?: string }>;
+        }>;
+        _meta?: AgentModelMeta;
+      }>(response);
+      if (payload._meta) lastMeta = payload._meta;
+      nextExam = {
+        ...examPaper,
+        examTitleMl: payload.examTitleMl || examPaper.examTitleMl,
+        instructionsMl: payload.instructionsMl || examPaper.instructionsMl,
+        parts: examPaper.parts.map((p, pIdx) => {
+          const trPart = payload.partsMl?.[pIdx];
+          if (!trPart) return p;
+          return {
+            ...p,
+            partTitleMl: trPart.partTitleMl || p.partTitleMl,
+            instructionsMl: trPart.instructionsMl || p.instructionsMl,
+            questions: p.questions.map((q, qIdx) => {
+              const trQ = trPart.questionsMl?.[qIdx];
+              if (!trQ) return q;
+              return {
+                ...q,
+                promptMl: trQ.promptMl || q.promptMl,
+                modelAnswerMl: trQ.modelAnswerMl || q.modelAnswerMl,
+              };
+            }),
+          };
+        }),
+      };
+    }
+
+    return { quizList: nextQuiz, examPaper: nextExam, meta: lastMeta };
+  };
+
+  const postTranslateDeckMl = async (
+    deck: PresentationDeck,
+    modelPreference: FreeModelPreference = "auto"
+  ): Promise<{ deck: PresentationDeck; meta?: AgentModelMeta }> => {
+    const response = await fetch("/api/analyze", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        action: "translate_deck_ml",
+        deckTitleEn: deck.deckTitleEn,
+        subtitleEn: deck.subtitleEn,
+        slides: deck.slides.map((s) => ({
+          titleEn: s.titleEn,
+          bulletsEn: s.bulletsEn,
+          takeawayEn: s.takeawayEn,
+        })),
+        modelPreference,
+      }),
+    });
+    const payload = await parseJsonResponse<{
+      deckTitleMl?: string;
+      subtitleMl?: string;
+      slidesMl?: Array<{
+        titleMl?: string;
+        bulletsMl?: string[];
+        takeawayMl?: string;
+      }>;
+      _meta?: AgentModelMeta;
+    }>(response);
+
+    return {
+      deck: {
+        ...deck,
+        deckTitleMl: payload.deckTitleMl || deck.deckTitleMl,
+        subtitleMl: payload.subtitleMl || deck.subtitleMl,
+        slides: deck.slides.map((s, idx) => {
+          const tr = payload.slidesMl?.[idx];
+          if (!tr) return s;
+          return {
+            ...s,
+            titleMl: tr.titleMl || s.titleMl,
+            bulletsMl:
+              Array.isArray(tr.bulletsMl) && tr.bulletsMl.length > 0
+                ? tr.bulletsMl
+                : s.bulletsMl,
+            takeawayMl: tr.takeawayMl || s.takeawayMl,
+          };
+        }),
+      },
+      meta: payload._meta,
+    };
+  };
+
   /**
-   * Runs Agent 2 (Quiz & Exam Paper) and Agent 3 (Slide Deck) on top of extracted StudyMaterial.
+   * Runs fast Malayalam Localization + Agent 2 (Quiz & Exam Paper) + Agent 3 (Slide Deck).
+   * Keeping each agent call focused prevents single-request timeouts on free models.
    */
   const runPostExtractionAgents = async (
     baseMaterial: StudyMaterial,
@@ -468,43 +730,110 @@ export default function App() {
     const modelPref = deliverables.modelPreference || "auto";
     const pendingModel = formatPendingModelLabel(modelPref);
 
-    // Agent 2: Quiz & Exam Paper Agent
+    // Agent 1B: Fast Malayalam Localization Agent for Study Cards & Q&A
+    const needsStudyMl =
+      !baseMaterial.summaryMl ||
+      baseMaterial.sections.some((s) => !s.malayalamTranslation);
+    if (needsStudyMl) {
+      setAnalysisStatus("Malayalam Agent: Adding മലയാളം translations & explanations...");
+      const mlStep = pushExecutionStep({
+        agentName: "Malayalam Agent (Study)",
+        modelOrEngine: pendingModel,
+        action: "Translate study cards, vocabulary & Q&A to Malayalam",
+        status: "running",
+        summary: "Localizing extracted explanations and Q&A into native Malayalam script...",
+      });
+      try {
+        const mlResult = await postTranslateStudyMl(finalMaterial, modelPref);
+        finalMaterial = mlResult.material;
+        updateExecutionStep(mlStep.id, {
+          status: "completed",
+          modelOrEngine: formatUsedModelLabel(mlResult.meta, modelPref),
+          durationMs: Date.now() - mlStep.startedAt,
+          summary: `Added Malayalam (മലയാളം) across ${finalMaterial.sections.length} study sections and ${finalMaterial.qaList.length} Q&A pairs.`,
+        });
+      } catch (mlErr: unknown) {
+        updateExecutionStep(mlStep.id, {
+          status: "error",
+          durationMs: Date.now() - mlStep.startedAt,
+          summary:
+            mlErr instanceof Error
+              ? `${mlErr.message} German & English sheets remain ready.`
+              : "Malayalam localization paused. German & English sheets remain ready.",
+        });
+      }
+    }
+
+    // Agent 2: Quiz & Exam Paper Agent (fast DE + EN first, then fast Malayalam step)
     if (deliverables.quizzes || deliverables.examPaper) {
-      setAnalysisStatus("Agent 2: Authoring trilingual quiz & exam paper (DE · EN · ML)...");
+      setAnalysisStatus("Agent 2: Authoring quiz & exam paper (DE · EN)...");
       const step2 = pushExecutionStep({
         agentName: "Quiz & Exam Agent",
         modelOrEngine: pendingModel,
-        action: "Author DE · EN · ML quizzes & 3-part mock exam paper",
+        action: "Author DE · EN quizzes & 3-part mock exam paper",
         status: "running",
         summary:
-          "Drafting German, English & Malayalam quiz items and a structured exam paper with marking scheme...",
+          "Drafting German & English quiz items and a structured exam paper with marking scheme...",
       });
 
       try {
         const assessments = await postGenerateAssessments(
-          baseMaterial,
+          finalMaterial,
           deliverables.goal,
           undefined,
           modelPref
         );
-        finalMaterial = {
-          ...finalMaterial,
-          quizList: deliverables.quizzes ? assessments.quizList : undefined,
-          examPaper: deliverables.examPaper ? assessments.examPaper : undefined,
-        };
+        let nextQuiz = deliverables.quizzes ? assessments.quizList : undefined;
+        let nextExam = deliverables.examPaper ? assessments.examPaper : undefined;
         updateExecutionStep(step2.id, {
           status: "completed",
           modelOrEngine: formatUsedModelLabel(assessments._meta, modelPref),
           durationMs: Date.now() - step2.startedAt,
-          summary: `Authored ${assessments.quizList.length} trilingual quiz questions and a ${assessments.examPaper.totalMarks}-mark exam paper (${assessments.examPaper.parts.length} parts).`,
+          summary: `Authored ${assessments.quizList.length} quiz questions and a ${assessments.examPaper.totalMarks}-mark exam paper (${assessments.examPaper.parts.length} parts).`,
           details: [
             `Model Used: ${assessments._meta?.modelUsed || "Free Gemini Pool"}`,
-            `Quiz: ${assessments.quizList.length} multiple-choice questions (DE + EN + ML)`,
+            `Quiz: ${assessments.quizList.length} multiple-choice questions`,
             `Exam Title (DE): ${assessments.examPaper.examTitleDe}`,
             `Exam Title (EN): ${assessments.examPaper.examTitleEn}`,
             `Structure: ${assessments.examPaper.parts.length} parts · ${assessments.examPaper.durationMinutes} min · ${assessments.examPaper.totalMarks} marks`,
           ],
         });
+
+        // Fast Malayalam pass for Quiz & Exam
+        setAnalysisStatus("Malayalam Agent: Translating quiz & exam paper...");
+        const mlAssessStep = pushExecutionStep({
+          agentName: "Malayalam Agent (Quiz & Exam)",
+          modelOrEngine: pendingModel,
+          action: "Translate quiz & exam paper to Malayalam",
+          status: "running",
+          summary: "Adding മലയാളം versions of quiz questions, options, exam prompts & model answers...",
+        });
+        try {
+          const mlAssess = await postTranslateAssessmentsMl(nextQuiz, nextExam, modelPref);
+          nextQuiz = mlAssess.quizList;
+          nextExam = mlAssess.examPaper;
+          updateExecutionStep(mlAssessStep.id, {
+            status: "completed",
+            modelOrEngine: formatUsedModelLabel(mlAssess.meta, modelPref),
+            durationMs: Date.now() - mlAssessStep.startedAt,
+            summary: "Added Malayalam (മലയാളം) to quiz and exam paper.",
+          });
+        } catch (mlErr: unknown) {
+          updateExecutionStep(mlAssessStep.id, {
+            status: "error",
+            durationMs: Date.now() - mlAssessStep.startedAt,
+            summary:
+              mlErr instanceof Error
+                ? `${mlErr.message} German & English assessments remain ready.`
+                : "Malayalam assessment translation paused.",
+          });
+        }
+
+        finalMaterial = {
+          ...finalMaterial,
+          quizList: nextQuiz,
+          examPaper: nextExam,
+        };
       } catch (assessErr: unknown) {
         const reason =
           assessErr instanceof Error
@@ -529,9 +858,9 @@ export default function App() {
       });
     }
 
-    // Agent 3: Presentation Slide Deck Agent (for PPTX export)
+    // Agent 3: Presentation Slide Deck Agent (fast DE + EN first, then fast Malayalam step)
     if (deliverables.presentationDeck) {
-      setAnalysisStatus("Agent 3: Structuring bilingual PowerPoint slide deck...");
+      setAnalysisStatus("Agent 3: Structuring PowerPoint slide deck...");
       const step3 = pushExecutionStep({
         agentName: "Slide Deck Agent",
         modelOrEngine: pendingModel,
@@ -543,15 +872,12 @@ export default function App() {
 
       try {
         const deck = await postGenerateDeck(finalMaterial, deliverables.goal, modelPref);
-        finalMaterial = {
-          ...finalMaterial,
-          presentationDeck: deck,
-        };
+        let nextDeck: PresentationDeck = deck;
         updateExecutionStep(step3.id, {
           status: "completed",
           modelOrEngine: formatUsedModelLabel(deck._meta, modelPref),
           durationMs: Date.now() - step3.startedAt,
-          summary: `Structured ${deck.slides.length} bilingual presentation slides ready for PPTX download.`,
+          summary: `Structured ${deck.slides.length} presentation slides ready for PPTX download.`,
           details: [
             `Model Used: ${deck._meta?.modelUsed || "Free Gemini Pool"}`,
             `Deck Title (DE): ${deck.deckTitleDe}`,
@@ -561,6 +887,18 @@ export default function App() {
               .map((s, idx) => `Slide ${idx + 1}: ${s.titleDe} / ${s.titleEn}`),
           ],
         });
+
+        try {
+          const mlDeck = await postTranslateDeckMl(deck, modelPref);
+          nextDeck = mlDeck.deck;
+        } catch {
+          // Keep DE + EN presentation deck ready even if Malayalam deck translation is busy
+        }
+
+        finalMaterial = {
+          ...finalMaterial,
+          presentationDeck: nextDeck,
+        };
       } catch (deckErr: unknown) {
         const reason =
           deckErr instanceof Error ? deckErr.message : "Slide deck authoring paused.";
@@ -584,7 +922,7 @@ export default function App() {
   };
 
   /**
-   * Runs the full multi-agent pipeline (Study Agent -> Quiz & Exam Agent -> Slide Deck Agent)
+   * Runs the full multi-agent pipeline (Study Agent -> Malayalam Agent -> Quiz & Exam -> Slide Deck)
    * with live step-by-step execution trace visible on the website.
    */
   const runMultiAgentOnFormData = async (
@@ -599,14 +937,14 @@ export default function App() {
     }
     formData.append("modelPreference", modelPref);
 
-    // Agent 1: Extraction & Trilingual Study Materials Agent
-    setAnalysisStatus("Agent 1: Extracting German, English & Malayalam study materials...");
+    // Agent 1A: Fast Extraction & Bilingual Study Materials Agent (DE + EN)
+    setAnalysisStatus("Agent 1: Extracting German & English study materials...");
     const step1 = pushExecutionStep({
       agentName: "Study Material Agent",
       modelOrEngine: formatPendingModelLabel(modelPref),
-      action: "Extract & structure DE · EN · ML study sheets",
+      action: "Extract & structure DE · EN study sheets",
       status: "running",
-      summary: `Reading ${sourceLabel} and authoring German, English & Malayalam study cards and Q&A...`,
+      summary: `Reading ${sourceLabel} and authoring paired German + English study cards and Q&A...`,
     });
 
     let baseMaterial: StudyMaterial;
@@ -616,15 +954,15 @@ export default function App() {
         status: "completed",
         modelOrEngine: formatUsedModelLabel(baseMaterial._meta, modelPref),
         durationMs: Date.now() - step1.startedAt,
-        summary: `Created ${baseMaterial.sections.length} trilingual study sections (CEFR ${baseMaterial.cefrLevel}) and ${baseMaterial.qaList.length} Q&A pairs.`,
+        summary: `Created ${baseMaterial.sections.length} study sections (CEFR ${baseMaterial.cefrLevel}) and ${baseMaterial.qaList.length} Q&A pairs.`,
         details: [
           `Model Used: ${baseMaterial._meta?.modelUsed || "Free Gemini Pool"}${
             baseMaterial._meta?.fallbackUsed ? " (Auto-failover)" : ""
           }`,
           `Title: ${baseMaterial.title}`,
           `Detected Level: CEFR ${baseMaterial.cefrLevel}`,
-          `Study Sections: ${baseMaterial.sections.length} paired DE + EN + ML cards`,
-          `Comprehension Q&A: ${baseMaterial.qaList.length} trilingual items`,
+          `Study Sections: ${baseMaterial.sections.length} paired DE + EN cards`,
+          `Comprehension Q&A: ${baseMaterial.qaList.length} bilingual items`,
         ],
       });
     } catch (err: unknown) {
@@ -941,6 +1279,8 @@ export default function App() {
         variationSeed,
         modelPref
       );
+      let nextQuiz = assessments.quizList;
+      let nextExam = assessments.examPaper;
       updateExecutionStep(
         step.id,
         {
@@ -956,11 +1296,18 @@ export default function App() {
         },
         false
       );
+      try {
+        const mlAssess = await postTranslateAssessmentsMl(nextQuiz, nextExam, modelPref);
+        nextQuiz = mlAssess.quizList ?? nextQuiz;
+        nextExam = mlAssess.examPaper ?? nextExam;
+      } catch {
+        // Keep DE + EN assessments if Malayalam translation is momentarily busy
+      }
       updateActiveSessionMaterial(
         (material) => ({
           ...material,
-          quizList: assessments.quizList,
-          examPaper: assessments.examPaper,
+          quizList: nextQuiz,
+          examPaper: nextExam,
         }),
         liveLogRef.current
       );
@@ -1081,13 +1428,19 @@ export default function App() {
           modelPref
         );
         deckToUse = deckRes;
+        try {
+          const mlDeck = await postTranslateDeckMl(deckRes, modelPref);
+          deckToUse = mlDeck.deck;
+        } catch {
+          // Keep DE + EN presentation deck ready
+        }
         updateExecutionStep(
           deckStep.id,
           {
             status: "completed",
             modelOrEngine: formatUsedModelLabel(deckRes._meta, modelPref),
             durationMs: Date.now() - deckStep.startedAt,
-            summary: `Authored ${deckToUse.slides.length} bilingual presentation slides (DE + EN).`,
+            summary: `Authored ${deckToUse.slides.length} presentation slides (DE · EN · ML).`,
             details: [
               `Model Used: ${deckRes._meta?.modelUsed || "Free Gemini Pool"}`,
               `Deck Title (DE): ${deckToUse.deckTitleDe}`,

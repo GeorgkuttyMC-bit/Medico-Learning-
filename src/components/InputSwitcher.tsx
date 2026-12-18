@@ -61,12 +61,12 @@ const FREE_MODEL_OPTIONS: Array<{
   {
     id: "auto",
     label: "Auto Free Pool",
-    caption: "Flash Lite + Hydrogen 4 failover",
+    caption: "3 free models · Instant failover",
   },
   {
-    id: "gemini-3.5-flash-lite",
-    label: "Flash Lite",
-    caption: "Fastest (~2s) · Free",
+    id: "gemini-3.1-flash-lite",
+    label: "Flash Lite 3.1",
+    caption: "Fastest (~1–3s) · Free",
   },
   {
     id: "gemini-4-hydrogen",

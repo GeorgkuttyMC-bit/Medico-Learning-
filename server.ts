@@ -11,6 +11,9 @@ import {
   formatApiError,
   generateBilingualAssessments,
   generateBilingualPresentationDeck,
+  translateAssessmentsToMalayalam,
+  translateDeckToMalayalam,
+  translateStudyMaterialToMalayalam,
   type NormalizedUploadedFile,
 } from "./server/analyzeCore.ts";
 
@@ -104,6 +107,7 @@ async function createApp() {
             cefrLevel: typeof req.body.cefrLevel === "string" ? req.body.cefrLevel : "B1",
             summaryDe: typeof req.body.summaryDe === "string" ? req.body.summaryDe : undefined,
             summaryEn: typeof req.body.summaryEn === "string" ? req.body.summaryEn : undefined,
+            summaryMl: typeof req.body.summaryMl === "string" ? req.body.summaryMl : undefined,
             sections: Array.isArray(req.body.sections) ? req.body.sections : [],
             qaCount: typeof req.body.qaCount === "number" ? req.body.qaCount : undefined,
             quizCount: typeof req.body.quizCount === "number" ? req.body.quizCount : undefined,
@@ -112,6 +116,53 @@ async function createApp() {
             examTotalMarks:
               typeof req.body.examTotalMarks === "number" ? req.body.examTotalMarks : undefined,
             goal: typeof req.body.goal === "string" ? req.body.goal : undefined,
+            modelPreference:
+              typeof req.body.modelPreference === "string"
+                ? req.body.modelPreference
+                : undefined,
+          });
+          res.json(data);
+          return;
+        }
+
+        if (req.is("application/json") && req.body?.action === "translate_study_ml") {
+          const data = await translateStudyMaterialToMalayalam({
+            summaryEn: typeof req.body.summaryEn === "string" ? req.body.summaryEn : undefined,
+            sections: Array.isArray(req.body.sections) ? req.body.sections : [],
+            qaList: Array.isArray(req.body.qaList) ? req.body.qaList : [],
+            modelPreference:
+              typeof req.body.modelPreference === "string"
+                ? req.body.modelPreference
+                : undefined,
+          });
+          res.json(data);
+          return;
+        }
+
+        if (req.is("application/json") && req.body?.action === "translate_assessments_ml") {
+          const data = await translateAssessmentsToMalayalam({
+            target: req.body.target === "exam" ? "exam" : "quiz",
+            quizList: Array.isArray(req.body.quizList) ? req.body.quizList : undefined,
+            examPaper:
+              req.body.examPaper && typeof req.body.examPaper === "object"
+                ? req.body.examPaper
+                : undefined,
+            modelPreference:
+              typeof req.body.modelPreference === "string"
+                ? req.body.modelPreference
+                : undefined,
+          });
+          res.json(data);
+          return;
+        }
+
+        if (req.is("application/json") && req.body?.action === "translate_deck_ml") {
+          const data = await translateDeckToMalayalam({
+            deckTitleEn:
+              typeof req.body.deckTitleEn === "string" ? req.body.deckTitleEn : undefined,
+            subtitleEn:
+              typeof req.body.subtitleEn === "string" ? req.body.subtitleEn : undefined,
+            slides: Array.isArray(req.body.slides) ? req.body.slides : [],
             modelPreference:
               typeof req.body.modelPreference === "string"
                 ? req.body.modelPreference
